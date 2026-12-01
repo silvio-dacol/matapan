@@ -575,6 +575,59 @@ code {
   color: #7c8873;
   white-space: nowrap;
 }
+
+.brokerage-portfolio {
+  margin-top: 24px;
+}
+.brokerage-component-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 24px 0 30px;
+}
+.brokerage-component-grid > section,
+.brokerage-nav-reference,
+.brokerage-reconciliation {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfcf8;
+  padding: 18px;
+}
+.brokerage-component-grid h3,
+.brokerage-reconciliation h3 {
+  margin-bottom: 14px;
+}
+.brokerage-nav-reference .amount {
+  display: block;
+  font-size: 20px;
+  font-weight: 650;
+  margin-bottom: 5px;
+}
+.brokerage-reconciliation {
+  margin-top: 22px;
+}
+.brokerage-asof {
+  display: grid;
+  gap: 5px;
+  width: min(230px, 42vw);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.brokerage-asof input {
+  padding: 8px 10px;
+}
+
+@media (max-width: 680px) {
+  .brokerage-component-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .brokerage-asof {
+    width: 100%;
+  }
+}
 .table-scroll {
   overflow-x: auto;
 }

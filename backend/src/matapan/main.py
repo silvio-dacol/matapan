@@ -36,14 +36,17 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from matapan import __version__, imports
+from matapan import __version__, brokerage_imports, brokerage_reports, imports
 from matapan.db import database_url, make_engine, require_current_schema, utc_now
+from matapan.importers.parsers import ibkr
 from matapan.importers.parsers.revolut import MAX_FILE_BYTES, StatementError
 from matapan.models import (
     Account,
     AccountBalance,
     AppSetting,
     BalanceResolution,
+    BrokerageImportDecisionAudit,
+    BrokerageImportRow,
     ImportBatch,
     ImportDecisionAudit,
     ImportRow,
@@ -52,6 +55,7 @@ from matapan.models import (
 )
 from matapan.reports import account_report, balance_group_key
 from matapan.services import reconciliation_service as reconciliation
+from matapan.services.import_locks import import_batch_lock
 
 
 def calendar_date(value):
@@ -255,6 +259,16 @@ class ImportCommit(RequestModel):
     include_balance: bool = True
 
 
+class BrokerageRowDecision(RequestModel):
+    row_id: UUID
+    action: Literal["import_new", "link_duplicate", "skip"]
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class BrokerageImportCommit(RequestModel):
+    decisions: list[BrokerageRowDecision] = Field(default_factory=list, max_length=10_000)
+
+
 class TransactionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -334,8 +348,18 @@ def create_app(url: str | None = None) -> FastAPI:
     async def handle_import_problem(request: Request, error: imports.ImportProblem):
         return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
 
+    @application.exception_handler(brokerage_imports.ImportProblem)
+    async def handle_brokerage_import_problem(
+        request: Request, error: brokerage_imports.ImportProblem
+    ):
+        return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
+
     @application.exception_handler(StatementError)
     async def handle_statement_error(request: Request, error: StatementError):
+        return JSONResponse(status_code=422, content={"detail": str(error)})
+
+    @application.exception_handler(ibkr.StatementError)
+    async def handle_ibkr_statement_error(request: Request, error: ibkr.StatementError):
         return JSONResponse(status_code=422, content={"detail": str(error)})
 
     @application.get("/health", response_model=HealthRead, tags=["Health"])
@@ -592,6 +616,11 @@ def create_app(url: str | None = None) -> FastAPI:
     def read_report(account_id: UUID, as_of: CalendarDate, session: DatabaseSession):
         return account_report(session, get_account(session, account_id), as_of)
 
+    @application.get("/api/v1/accounts/{account_id}/brokerage-report", tags=["Reports"])
+    def read_brokerage_report(account_id: UUID, as_of: CalendarDate, session: DatabaseSession):
+        account = get_account(session, account_id)
+        return brokerage_reports.brokerage_report(session, account, as_of)
+
     @application.post("/api/v1/imports/preview", tags=["Imports"])
     def preview_import(
         account_id: Annotated[UUID, Form()],
@@ -603,9 +632,13 @@ def create_app(url: str | None = None) -> FastAPI:
         content = file.file.read(MAX_FILE_BYTES + 1)
         if len(content) > MAX_FILE_BYTES:
             raise HTTPException(status_code=413, detail="Statement exceeds the 10 MiB file limit")
-        return imports.create_preview(
-            session, str(account_id), content, import_owner(request, response)
-        )
+        owner_hash = import_owner(request, response)
+        account = get_account(session, account_id)
+        if account.institution and any(
+            token in account.institution.casefold() for token in ("interactive brokers", "ibkr")
+        ):
+            return brokerage_imports.create_preview(session, str(account_id), content, owner_hash)
+        return imports.create_preview(session, str(account_id), content, owner_hash)
 
     @application.get("/api/v1/accounts/{account_id}/import-history", tags=["Imports"])
     def import_history(account_id: UUID, session: DatabaseSession):
@@ -615,17 +648,70 @@ def create_app(url: str | None = None) -> FastAPI:
             .where(ImportBatch.account_id == str(account_id))
             .order_by(ImportBatch.created_at.desc(), ImportBatch.id.desc())
         ).all()
-        return [
-            {
-                "id": batch.id,
-                "status": batch.status,
-                "created_at": batch.created_at,
-                "committed_at": batch.committed_at,
-                "observed_start": batch.observed_start,
-                "observed_end": batch.observed_end,
-                "parser_id": batch.parser_id,
-                "warnings": batch.warnings,
-                "rows": [
+        history = []
+        for batch in batches:
+            if batch.parser_id == ibkr.PARSER_ID:
+                brokerage_rows = session.scalars(
+                    select(BrokerageImportRow)
+                    .where(BrokerageImportRow.batch_id == batch.id)
+                    .order_by(BrokerageImportRow.row_number)
+                ).all()
+                rows = []
+                for row in brokerage_rows:
+                    audit = session.scalars(
+                        select(BrokerageImportDecisionAudit)
+                        .where(BrokerageImportDecisionAudit.row_id == row.id)
+                        .order_by(
+                            BrokerageImportDecisionAudit.created_at,
+                            BrokerageImportDecisionAudit.id,
+                        )
+                    ).all()
+                    rows.append(
+                        {
+                            "id": row.id,
+                            "row_number": row.row_number,
+                            "classification": row.classification,
+                            "decision": row.decision,
+                            "transaction_id": None,
+                            "record_type": row.record_type,
+                            "currency_code": row.currency_code,
+                            "quantity": format(row.quantity, "f")
+                            if row.quantity is not None
+                            else None,
+                            "market_value": (
+                                format(row.market_value, "f")
+                                if row.market_value is not None
+                                else None
+                            ),
+                            "description": row.symbol
+                            or row.description
+                            or row.currency_code
+                            or row.record_type,
+                            "posted_at": batch.observed_end,
+                            "corrected_posted_at": None,
+                            "corrected_offset": None,
+                            "amount": (
+                                format(row.market_value, "f")
+                                if row.market_value is not None
+                                else format(row.amount, "f")
+                                if row.amount is not None
+                                else None
+                            ),
+                            "candidates": [],
+                            "decision_history": [
+                                {
+                                    "id": item.id,
+                                    "previous_decision": item.previous_decision,
+                                    "decision": item.decision,
+                                    "reason": item.reason,
+                                    "created_at": item.created_at,
+                                }
+                                for item in audit
+                            ],
+                        }
+                    )
+            else:
+                rows = [
                     {
                         "id": row.id,
                         "row_number": row.row_number,
@@ -653,10 +739,21 @@ def create_app(url: str | None = None) -> FastAPI:
                         .where(ImportRow.batch_id == batch.id)
                         .order_by(ImportRow.row_number)
                     )
-                ],
-            }
-            for batch in batches
-        ]
+                ]
+            history.append(
+                {
+                    "id": batch.id,
+                    "status": batch.status,
+                    "created_at": batch.created_at,
+                    "committed_at": batch.committed_at,
+                    "observed_start": batch.observed_start,
+                    "observed_end": batch.observed_end,
+                    "parser_id": batch.parser_id,
+                    "warnings": batch.warnings,
+                    "rows": rows,
+                }
+            )
+        return history
 
     @application.get("/api/v1/import-rows/{row_id}/decision-history", tags=["Imports"])
     def import_decision_history(row_id: UUID, session: DatabaseSession):
@@ -793,25 +890,56 @@ def create_app(url: str | None = None) -> FastAPI:
 
     @application.get("/api/v1/imports/{preview_id}", tags=["Imports"])
     def read_import(preview_id: UUID, request: Request, session: DatabaseSession):
+        batch = session.get(ImportBatch, str(preview_id))
+        if batch and batch.parser_id == ibkr.PARSER_ID:
+            return brokerage_imports.refresh_preview(
+                session, str(preview_id), import_owner(request)
+            )
         return imports.read_preview(session, str(preview_id), import_owner(request))
 
     @application.post("/api/v1/imports/{preview_id}/commit", tags=["Imports"])
     def commit_import(
         preview_id: UUID,
-        payload: ImportCommit,
+        payload: ImportCommit | BrokerageImportCommit,
         request: Request,
         session: DatabaseSession,
     ):
-        return imports.commit_preview(
-            session,
-            str(preview_id),
-            import_owner(request),
-            [decision.model_dump() for decision in payload.decisions],
-            payload.include_balance,
-        )
+        with import_batch_lock(str(preview_id)):
+            batch = session.get(ImportBatch, str(preview_id))
+            if batch and batch.parser_id == ibkr.PARSER_ID:
+                if isinstance(payload, BrokerageImportCommit):
+                    decisions = payload.decisions
+                elif isinstance(payload, ImportCommit) and not payload.decisions:
+                    decisions = []
+                else:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "Brokerage decisions require import_new, link_duplicate, or skip "
+                            "with a reason."
+                        ),
+                    )
+                return brokerage_imports.commit_preview(
+                    session,
+                    str(preview_id),
+                    import_owner(request),
+                    [decision.model_dump(mode="json") for decision in decisions],
+                )
+            if not isinstance(payload, ImportCommit):
+                raise HTTPException(status_code=422, detail="Invalid bank import decisions.")
+            return imports.commit_preview(
+                session,
+                str(preview_id),
+                import_owner(request),
+                [decision.model_dump() for decision in payload.decisions],
+                payload.include_balance,
+            )
 
     @application.post("/api/v1/imports/{preview_id}/cancel", tags=["Imports"])
     def cancel_import(preview_id: UUID, request: Request, session: DatabaseSession):
+        batch = session.get(ImportBatch, str(preview_id))
+        if batch and batch.parser_id == ibkr.PARSER_ID:
+            return brokerage_imports.cancel_preview(session, str(preview_id), import_owner(request))
         return imports.cancel_preview(session, str(preview_id), import_owner(request))
 
     @application.get(

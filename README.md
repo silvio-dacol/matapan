@@ -2,8 +2,8 @@
 
 Repository following [the MVP code structure](docs/mvp_code_structure.md).
 The local account workspace supports account creation, reviewed Revolut CSV
-imports, imported transactions with provenance, dated cash reports, and manual
-balance confirmation when imported history is incomplete.
+imports, dated cash reports, manual balance confirmation, and reviewed
+Interactive Brokers holdings and multi-currency cash observations.
 
 For a one-command start that sets up both servers and opens the workspace in the
 default browser, run the launcher from the repository root (Python 3.12+ and
@@ -33,7 +33,7 @@ local API at http://127.0.0.1:8000 and preserves the browser's import session co
 See [frontend/README.md](frontend/README.md) for the workflow and browser checks.
 For a step-by-step walkthrough, see [the easy frontend guide](docs/easy_frontend_use.md).
 
-- `backend/src/matapan/`: API, database, models, import workflow, Revolut adapter, and reports.
+- `backend/src/matapan/`: API, database, bank and brokerage imports, dated reports, and reconciliation.
 - `backend/migrations/`: Alembic configuration and incremental database migrations.
 - `backend/tests/`: API, database, parser, import, and report tests with synthetic fixtures.
 - `frontend/src/`: React account workspace, import review, typed API integration, and styles.
@@ -49,7 +49,7 @@ Keep real bank exports outside Git; tests should use synthetic or anonymized sam
 
 ## Progress recap
 
-Updated **2026-11-16**, including timezone settings and reconciliation diagnostics.
+Updated **2026-11-19**, including the first brokerage import workflow.
 Matapan currently provides the first working account-import slice. It is **not yet
 the complete MVP** defined by [architecture v0.6](docs/mvp_architecture.md).
 The slice names below follow [the implementation guide](docs/mvp_code_structure.md);
@@ -98,6 +98,13 @@ they do not imply that all architecture milestones are complete.
   gaps, observed activity gaps between imports, unresolved differences, and
   approvals that need review. Observed activity gaps are explicitly not presented
   as proof that transactions are missing.
+- **Brokerage import (Slice 3, initial implementation):** reviewed IBKR CSV
+  imports for dated security positions, separate per-currency cash snapshots,
+  and non-additive NAV reconciliation evidence. Exact reimports are idempotent;
+  overlapping observations are linked or require review. A statement may provide
+  positions or per-currency cash; missing sections are called out in the preview.
+  The supplied export has detailed positions and NAV but no per-currency ending
+  cash, so it supports holdings review without a complete component reconciliation.
 - **Working frontend:** a React/TypeScript account workspace with account creation,
   statement upload, duplicate and invalid-row review, import confirmation and
   cancellation, paginated activity, dated reports, and manual balance confirmation.
@@ -115,11 +122,10 @@ they do not imply that all architecture milestones are complete.
 The core of **Slice 2: reconciliation** is implemented. Remaining work, in the
 guide's suggested order:
 
-1. **Brokerage (Slice 3):** verify a representative Interactive Brokers export and
-   implement preview/review/import for securities, dated holdings/valuations, and
-   separate currency cash balances. Treat aggregate equity/NAV as reconciliation
-   evidence so it cannot be counted again alongside cash and positions. No broker
-   importer is implemented yet.
+1. **Brokerage (Slice 3):** validate full component reconciliation with an
+   Interactive Brokers Activity Statement that includes per-currency ending cash.
+   The supplied export exercises detailed holdings and NAV parsing, but lacks those
+   cash rows. The private export stays outside Git.
 2. **Multi-currency net worth (Slice 4):** reporting-currency settings, dated FX with
    explicit source and rounding rules, manual assets/liabilities and their dated
    valuations, and consolidated cash + investments + assets - liabilities. Add

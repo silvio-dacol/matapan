@@ -244,3 +244,129 @@ class ManualTransactionSource(Base):
     )
     reason: Mapped[str] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class Security(Base):
+    """Provider-scoped security identity used by dated position observations."""
+
+    __tablename__ = "securities"
+    __table_args__ = (
+        UniqueConstraint("provider", "identity_key", name="uq_security_provider_identity"),
+        Index("ix_security_symbol", "symbol"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    provider: Mapped[str] = mapped_column(String(20))
+    identity_key: Mapped[str] = mapped_column(String(300))
+    symbol: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(200))
+    asset_category: Mapped[str] = mapped_column(String(80))
+    isin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    conid: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class BrokerageImportRow(Base):
+    """Normalized source occurrence and review decision for a broker observation."""
+
+    __tablename__ = "brokerage_import_rows"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "row_number", name="uq_brokerage_row_number"),
+        CheckConstraint(
+            "record_type IN ('position', 'cash', 'aggregate')", name="ck_brokerage_row_type"
+        ),
+        CheckConstraint(
+            "classification IN ('new', 'duplicate', 'conflict', 'invalid')",
+            name="ck_brokerage_row_classification",
+        ),
+        CheckConstraint(
+            "decision IS NULL OR decision IN ('import_new', 'link_duplicate', 'skip')",
+            name="ck_brokerage_row_decision",
+        ),
+        Index("ix_brokerage_row_match", "record_type", "identity_key", "currency_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    batch_id: Mapped[str] = mapped_column(ForeignKey("import_batches.id", ondelete="RESTRICT"))
+    row_number: Mapped[int] = mapped_column(Integer())
+    record_type: Mapped[str] = mapped_column(String(20))
+    classification: Mapped[str] = mapped_column(String(20))
+    decision: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    errors: Mapped[list[str]] = mapped_column(JSON())
+    identity_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    currency_code: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    asset_category: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    symbol: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    isin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    conid: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    quantity: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
+    amount: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
+    market_value: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
+    security_id: Mapped[str | None] = mapped_column(ForeignKey("securities.id"), nullable=True)
+    duplicate_of_row_id: Mapped[str | None] = mapped_column(
+        ForeignKey("brokerage_import_rows.id"), nullable=True
+    )
+
+
+class BrokerageImportDecisionAudit(Base):
+    __tablename__ = "brokerage_import_decision_audit"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    row_id: Mapped[str] = mapped_column(ForeignKey("brokerage_import_rows.id", ondelete="RESTRICT"))
+    previous_decision: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    decision: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class PositionSnapshot(Base):
+    __tablename__ = "position_snapshots"
+    __table_args__ = (
+        Index("ix_position_account_date", "account_id", "as_of_date"),
+        Index("ix_position_security_date", "security_id", "as_of_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    security_id: Mapped[str] = mapped_column(ForeignKey("securities.id", ondelete="RESTRICT"))
+    source_row_id: Mapped[str] = mapped_column(
+        ForeignKey("brokerage_import_rows.id", ondelete="RESTRICT"), unique=True
+    )
+    as_of_date: Mapped[date] = mapped_column(Date())
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal())
+    market_value: Mapped[Decimal] = mapped_column(ExactDecimal())
+    currency_code: Mapped[str] = mapped_column(String(3))
+
+
+class BrokerageCashSnapshot(Base):
+    __tablename__ = "brokerage_cash_snapshots"
+    __table_args__ = (
+        Index(
+            "ix_brokerage_cash_account_currency_date", "account_id", "currency_code", "as_of_date"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    source_row_id: Mapped[str] = mapped_column(
+        ForeignKey("brokerage_import_rows.id", ondelete="RESTRICT"), unique=True
+    )
+    currency_code: Mapped[str] = mapped_column(String(3))
+    as_of_date: Mapped[date] = mapped_column(Date())
+    amount: Mapped[Decimal] = mapped_column(ExactDecimal())
+
+
+class PortfolioAggregateSnapshot(Base):
+    """Source NAV/equity retained as non-additive reconciliation evidence."""
+
+    __tablename__ = "portfolio_aggregate_snapshots"
+    __table_args__ = (Index("ix_portfolio_aggregate_account_date", "account_id", "as_of_date"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    source_row_id: Mapped[str] = mapped_column(
+        ForeignKey("brokerage_import_rows.id", ondelete="RESTRICT"), unique=True
+    )
+    currency_code: Mapped[str] = mapped_column(String(3))
+    as_of_date: Mapped[date] = mapped_column(Date())
+    amount: Mapped[Decimal] = mapped_column(ExactDecimal())

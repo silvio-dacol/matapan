@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, calendarDate, errorMessage, money, today } from "./api";
 import type { Account, AccountReport } from "./api";
 import ImportPanel from "./ImportPanel";
+import BrokerageImportPanel from "./BrokerageImportPanel";
+import BrokeragePortfolio from "./BrokeragePortfolio";
 import { AccountForm, BalanceForm, ManualMovementForm } from "./AccountForms";
 import { Activity, BalanceHistory, ImportHistory } from "./AccountRecords";
 import { Notice } from "./Notice";
@@ -31,15 +33,22 @@ function Workspace({
   const [message, setMessage] = useState("");
   const [reconBusy, setReconBusy] = useState(false);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const eligible =
+  const isBrokerage = Boolean(account.institution && /interactive brokers|ibkr/i.test(account.institution));
+  const eligible = isBrokerage || (
     account.revolut_product !== null &&
-    (!account.institution || /revolut/i.test(account.institution));
+    (!account.institution || /revolut/i.test(account.institution))
+  );
 
   useEffect(() => {
     onLock(panel !== null || reconBusy);
   }, [panel, reconBusy, onLock]);
   useEffect(() => {
     let active = true;
+    if (isBrokerage) {
+      setLoading(false);
+      setReport(null);
+      return () => { active = false; };
+    }
     setLoading(true);
     setReportError("");
     setReport(null);
@@ -57,7 +66,7 @@ function Workspace({
     return () => {
       active = false;
     };
-  }, [account.id, asOf, revision]);
+  }, [account.id, asOf, revision, isBrokerage]);
 
   const currentReport = report?.as_of_date === asOf ? report : null;
   const badge =
@@ -78,23 +87,25 @@ function Workspace({
           <p>
             {account.institution || "Manual account"}{" "}
             <span aria-hidden="true">/</span>{" "}
-            {account.revolut_product || "Cash"}{" "}
+            {isBrokerage ? "Brokerage" : account.revolut_product || "Cash"}{" "}
             <span aria-hidden="true">/</span> {account.currency_code}
           </p>
         </div>
         <div className="button-row">
-          <button
-            disabled={panel !== null || reconBusy}
-            onClick={() => {
-              setMessage("");
-              setPanel("balance");
-            }}
-          >
-            Confirm balance
-          </button>
-          <button disabled={panel !== null || reconBusy} onClick={() => setPanel("movement")}>
-            Add movement
-          </button>
+          {!isBrokerage && <>
+            <button
+              disabled={panel !== null || reconBusy}
+              onClick={() => {
+                setMessage("");
+                setPanel("balance");
+              }}
+            >
+              Confirm balance
+            </button>
+            <button disabled={panel !== null || reconBusy} onClick={() => setPanel("movement")}>
+              Add movement
+            </button>
+          </>}
           <button
             className="primary"
             disabled={panel !== null || reconBusy || !eligible}
@@ -126,15 +137,17 @@ function Workspace({
       {panel === "movement" && <ManualMovementForm account={account} onCancel={() => setPanel(null)}
         onSaved={() => { setPanel(null); refresh(); setMessage("Manual movement saved with its source and reason."); }} />}
       {panel === "import" && (
-        <ImportPanel
-          account={account}
-          onClose={() => setPanel(null)}
-          onCommitted={(result) => {
-            refresh();
-            setMessage(result);
-          }}
-        />
+        isBrokerage ? (
+          <BrokerageImportPanel account={account} onClose={() => setPanel(null)} onCommitted={(result) => {
+            refresh(); setMessage(result);
+          }} />
+        ) : (
+          <ImportPanel account={account} onClose={() => setPanel(null)} onCommitted={(result) => {
+            refresh(); setMessage(result);
+          }} />
+        )
       )}
+      {isBrokerage ? <BrokeragePortfolio accountId={account.id} asOf={asOf} onAsOfChange={setAsOf} revision={revision} /> : <>
       <div className="overview-grid">
         <section className="balance-card" aria-labelledby="cash-title">
           <div className="balance-top">
@@ -271,8 +284,9 @@ function Workspace({
       )}
       <Activity account={account} revision={revision} />
       <ReconciliationPanel account={account} revision={revision} asOf={asOf} disabled={panel !== null || reconBusy} onChanged={refresh} onBusy={setReconBusy} />
+      </>}
       <ImportHistory account={account} revision={revision} />
-      <BalanceHistory account={account} revision={revision} report={currentReport} onResolved={refresh} />
+      {!isBrokerage && <BalanceHistory account={account} revision={revision} report={currentReport} onResolved={refresh} />}
     </>
   );
 }

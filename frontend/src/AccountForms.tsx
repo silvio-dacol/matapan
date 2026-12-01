@@ -26,7 +26,9 @@ export function AccountForm({
         institution:
           provider === "Revolut"
             ? "Revolut"
-            : String(data.get("institution")).trim() || null,
+            : provider === "Interactive Brokers"
+              ? "Interactive Brokers"
+              : String(data.get("institution")).trim() || null,
         currency_code: String(data.get("currency")).trim().toUpperCase(),
         revolut_product:
           provider === "Revolut"
@@ -72,11 +74,12 @@ export function AccountForm({
               onChange={(event) => setProvider(event.target.value)}
             >
               <option>Revolut</option>
+              <option>Interactive Brokers</option>
               <option value="Other">Other institution</option>
             </select>
           </label>
           <label>
-            Currency
+            {provider === "Interactive Brokers" ? "Base currency" : "Currency"}
             <input
               name="currency"
               defaultValue="EUR"
@@ -94,7 +97,7 @@ export function AccountForm({
                 <option value="Savings">Savings</option>
               </select>
             </label>
-          ) : (
+          ) : provider === "Other" ? (
             <label className="wide">
               Institution name (optional)
               <input
@@ -103,6 +106,10 @@ export function AccountForm({
                 placeholder="Your bank"
               />
             </label>
+          ) : (
+            <p className="form-note wide">
+              Use the currency shown as the statement base currency. Brokerage cash in other currencies stays separate in portfolio evidence.
+            </p>
           )}
           {provider === "Other" && (
             <p className="form-note wide">

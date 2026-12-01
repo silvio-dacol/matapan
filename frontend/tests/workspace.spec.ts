@@ -396,3 +396,49 @@ test("blocks expired previews and supports a balance after an import without bal
     page.getByRole("heading", { name: "History coverage unverified" }),
   ).toBeVisible();
 });
+
+test("creates an Interactive Brokers account and reviews a dated holdings import", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Local API connected")).toBeAttached();
+  if (await page.getByRole("button", { name: "Add your first account" }).count()) {
+    await page.getByRole("button", { name: "Add your first account" }).click();
+  } else {
+    await page.getByRole("button", { name: "Add account", exact: true }).click();
+  }
+  await page.getByLabel("Account name").fill("Synthetic brokerage");
+  await page.getByLabel("Institution").selectOption("Interactive Brokers");
+  await page.getByLabel("Base currency").fill("EUR");
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Synthetic brokerage" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm balance", exact: true })).toHaveCount(0);
+
+  const csv = [
+    "Statement,Header,Field Name,Field Value",
+    'Statement,Data,Period,"October 1, 2025 - October 31, 2025"',
+    "Account Information,Data,Base Currency,EUR",
+    "Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Description,Quantity,Value,ISIN,Conid",
+    "Open Positions,Data,Summary,Stocks,EUR,SYNTH,Synthetic Security,10,1000.00,XSYNTH000001,123456",
+    "Cash Report,Header,Currency Summary,Currency,Ending Cash",
+    "Cash Report,Data,Total,EUR,250.50",
+    "Net Asset Value,Header,Asset Class,Currency,Current Total",
+    "Net Asset Value,Data,Total,EUR,1250.50",
+  ].join("\n");
+  await page.getByRole("button", { name: "Import statement", exact: true }).click();
+  await page.getByLabel("Choose Interactive Brokers CSV").setInputFiles({
+    name: "synthetic-ibkr.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv),
+  });
+  await page.getByRole("button", { name: "Preview statement", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Review before you import" })).toBeVisible();
+  await expect(page.getByText("Synthetic Security", { exact: true })).toBeVisible();
+  await page.getByLabel("I reviewed this dated portfolio evidence and its notes.").check();
+  await page.getByRole("button", { name: "Confirm import", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Portfolio observations saved." })).toBeVisible();
+  await page.getByRole("button", { name: "Back to account", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Holdings and cash" })).toBeVisible();
+  await page.getByLabel("Brokerage report as of").fill("2025-10-31");
+  await expect(page.getByText("SYNTH", { exact: true })).toBeVisible();
+  await expect(page.getByText("250.50 EUR", { exact: true })).toBeVisible();
+  await expect(page.getByText("Holdings and cash total 1,250.50 EUR; NAV reports 1,250.50 EUR; difference 0.00 EUR.", { exact: true })).toBeVisible();
+});

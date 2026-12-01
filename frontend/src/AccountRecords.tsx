@@ -325,12 +325,16 @@ export function ImportHistory({ account, revision }: { account: Account; revisio
   return <section className="panel" aria-labelledby="import-history-title">
     <div className="section-heading"><div><span className="eyebrow">SOURCE HISTORY</span>
       <h2 id="import-history-title">Import history</h2></div></div>
-    <p className="muted compact">Review prior batches and revise row decisions. Each change keeps an audit record.</p>
+    <p className="muted compact">Review prior batches and their preserved source rows and decisions.</p>
     {error && <Notice error>{error} <button onClick={() => { setError(""); setRetry((value) => value + 1); }}>Retry history</button></Notice>}
     {batches.length === 0 ? <p className="muted">No statement imports yet.</p> : batches.map((batch) =>
       <details key={batch.id} className="report-details"><summary>{batch.parser_id} · {batch.status} · {calendarDate(batch.created_at)}</summary>
         {batch.warnings.map((warning) => <p className="muted" key={warning}>{warning}</p>)}
-        {batch.rows.map((row) => <div key={row.id} className="evidence-details">
+        {batch.rows.map((row) => batch.parser_id === "ibkr_activity_statement" ? <div key={row.id} className="evidence-details">
+          <strong>Row {row.row_number}: {row.record_type} · {row.description || "Source observation"}</strong>
+          <span>{row.amount === null ? "No amount" : money(row.amount, row.currency_code || "")} · {row.decision ?? row.classification}{row.quantity ? ` · Qty ${row.quantity}` : ""}</span>
+          {row.decision_history?.map((item) => <p key={item.id}>{item.decision}: {item.reason} · {new Date(item.created_at).toLocaleString()}</p>)}
+        </div> : <div key={row.id} className="evidence-details">
           <strong>Row {row.row_number}: {row.description || "No description"}</strong>
           <span>{row.amount ?? "Invalid amount"} · {row.decision ?? row.classification}</span>
           {batch.status === "committed" && row.classification !== "invalid" && row.classification !== "excluded" && <>

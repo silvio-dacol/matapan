@@ -51,8 +51,10 @@ To add an account:
 Each product/currency combination needs a separate account, such as Current CHF,
 Current EUR, or Savings CHF. Imports do not create accounts automatically.
 
-Choose **Other institution** to track a different bank's dated cash balance
-manually. CSV import currently supports Revolut only.
+Choose **Interactive Brokers** for a brokerage account and enter the statement's
+base currency. Brokerage cash observations remain separate in their reported
+currencies. Choose **Other institution** to track another provider's dated cash
+balance manually.
 
 On a narrow screen, the account list appears above the workspace instead of beside
 it. Account switching and adding accounts are disabled while a form or import
@@ -73,6 +75,23 @@ PDFs and other export layouts are not supported. The upload limit is **10 MiB**.
 The observed dates describe the transactions found in the file. They do not prove
 that all activity for that period was included. Rows belonging to another product
 or currency are excluded from this account's import.
+
+## 3a. Preview an Interactive Brokers statement
+
+1. Create an **Interactive Brokers** account with the statement's base currency.
+2. Select it and click **Import statement**.
+3. Choose an Activity Statement CSV with detailed position rows, per-currency cash
+   rows, or both. To import positions, Open Positions needs `Symbol`, `Quantity`,
+   `Currency`, and `Value` (or `Market Value`). To import cash, Cash Report needs
+   `Currency` and `Ending Cash`.
+4. Review dated observations, duplicates, conflicts, and any missing-section notes,
+   then confirm. Cash and positions stay separate by currency. Aggregate equity/NAV
+   is used only as a same-currency reconciliation reference and is never added again.
+
+The supplied IBKR sample contains detailed positions and current NAV, but no
+per-currency ending cash. It can be reviewed for holdings; a full component
+reconciliation also needs the Cash Report fields. IBKR lets you create a custom
+Activity Statement; see the [supported IBKR format notes](importers/ibkr.md).
 
 **Preview alone does not accept transactions or balances.** Confirm within
 **30 minutes**, using the same browser tab. Avoid reloading or closing the tab

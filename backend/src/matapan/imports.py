@@ -18,6 +18,7 @@ from matapan.models import (
     ManualTransactionSource,
     Transaction,
 )
+from matapan.services.import_locks import import_batch_lock
 
 PREVIEW_LIFETIME = timedelta(minutes=30)
 
@@ -359,6 +360,13 @@ def commit_result(batch: ImportBatch, rows: list[ImportRow], *, new: int = 0) ->
 
 
 def commit_preview(
+    session: Session, batch_id: str, owner_hash: str, decisions: list[dict], include_balance: bool
+) -> dict:
+    with import_batch_lock(batch_id):
+        return _commit_preview(session, batch_id, owner_hash, decisions, include_balance)
+
+
+def _commit_preview(
     session: Session, batch_id: str, owner_hash: str, decisions: list[dict], include_balance: bool
 ) -> dict:
     # Acquire SQLite's writer lock before reads; concurrent commits then re-read fresh state.

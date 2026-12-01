@@ -1,9 +1,9 @@
 # Matapan backend
 
 The local backend provides FastAPI, SQLite/SQLAlchemy, Alembic migrations, accounts,
-dated/timed balance confirmations, reviewed Revolut CSV imports, transaction lists,
-manual movements, import history and review corrections, checkpoint projections,
-and reviewed reconciliation adjustments.
+dated/timed balance confirmations, reviewed Revolut and Interactive Brokers CSV
+imports, transaction lists, brokerage position/cash observations, import history,
+checkpoint projections, and reviewed reconciliation adjustments.
 The [frontend account workspace](../frontend/README.md)
 provides account creation, import review, activity, and manual balance confirmation.
 
@@ -68,6 +68,7 @@ Available endpoints:
 | POST / GET | `/api/v1/accounts/{id}/cash-balances` | Confirm / list manual balances |
 | POST | `/api/v1/accounts/{id}/balance-resolution` | Select a conflicting balance while preserving all observations |
 | GET | `/api/v1/accounts/{id}/report?as_of=YYYY-MM-DD` | Read the latest usable dated cash evidence |
+| GET | `/api/v1/accounts/{id}/brokerage-report?as_of=YYYY-MM-DD` | Read dated holdings, per-currency brokerage cash, and non-additive NAV evidence |
 | PUT | `/api/v1/accounts/{id}/statement-timezone` | Explicitly map local export timestamps to an IANA timezone |
 | GET | `/api/v1/accounts/{id}/projection?at=ISO_TIMESTAMP` | Calculate from the latest timed confirmed checkpoint |
 | GET | `/api/v1/accounts/{id}/reconciliations` | Read interval calculations, proposals, source context, and approval history |
@@ -85,9 +86,10 @@ Available endpoints:
 | POST | `/api/v1/imports/{id}/cancel` | Cancel an unconfirmed plan |
 
 List endpoints accept `limit` (1–100, default 100) and `offset` (default 0).
-Each initial account has one cash currency context; a balance must match it.
-Currency codes are normalized to three uppercase letters; FX conversion and a
-currency reference catalog are not implemented in this slice.
+Bank cash accounts have one currency context; a manual or bank balance must match
+it. Brokerage accounts use the statement base currency as their account context,
+while imported cash observations retain each source currency separately. FX
+conversion and a currency reference catalog are not implemented in this slice.
 
 `DELETE /api/v1/accounts/{id}` permanently removes an empty account and returns
 `204` with no response body. Unknown IDs return `404`. Accounts with balances,

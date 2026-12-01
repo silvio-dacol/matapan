@@ -42,6 +42,10 @@ export interface ImportHistoryBatch {
     decision: string | null; transaction_id: string | null;
     description: string; amount: string | null; posted_at: string | null;
     corrected_posted_at: string | null; corrected_offset: string | null;
+    record_type?: "position" | "cash" | "aggregate";
+    currency_code?: string | null; quantity?: string | null; market_value?: string | null;
+    decision_history?: { id: string; previous_decision: string | null; decision: string;
+      reason: string; created_at: string }[];
     candidates: { id: string; description: string; amount: string }[] }[];
 }
 
@@ -141,6 +145,89 @@ export interface ImportPreview {
     status: "source_reported";
   } | null;
   rows: PreviewRow[];
+}
+
+export interface BrokeragePreviewRow {
+  id: string;
+  row_number: number;
+  record_type: "position" | "cash" | "aggregate";
+  classification: "new" | "duplicate" | "conflict" | "invalid";
+  decision: "import_new" | "link_duplicate" | "skip" | null;
+  currency_code: string | null;
+  asset_category: string | null;
+  symbol: string | null;
+  description: string | null;
+  quantity: string | null;
+  amount: string | null;
+  market_value: string | null;
+  errors: string[];
+  duplicate_of_row_id: string | null;
+}
+
+export interface BrokeragePreview {
+  id: string;
+  account_id: string;
+  currency_code: string;
+  parser_id: string;
+  parser_version: string;
+  status: "preview" | "committed" | "cancelled";
+  already_imported: boolean;
+  expires_at: string;
+  observed_start: string | null;
+  observed_end: string | null;
+  counts: Record<string, number>;
+  warnings: string[];
+  rows: BrokeragePreviewRow[];
+}
+
+export interface BrokerageReport {
+  account_id: string;
+  base_currency: string;
+  as_of_date: string;
+  status: "partial" | "unavailable";
+  positions: {
+    security_id: string;
+    symbol: string;
+    description: string;
+    asset_category: string;
+    quantity: string | null;
+    market_value: string | null;
+    currency_code: string;
+    as_of_date: string;
+    carried_forward: boolean;
+    conflict: boolean;
+    source_row_ids: string[];
+  }[];
+  cash_balances: {
+    currency_code: string;
+    amount: string | null;
+    as_of_date: string;
+    carried_forward: boolean;
+    conflict: boolean;
+    source_row_ids: string[];
+  }[];
+  aggregate: {
+    amount: string | null;
+    currency_code: string;
+    as_of_date: string;
+    carried_forward: boolean;
+    conflict: boolean;
+    source_row_ids: string[];
+  } | null;
+  reconciliation: {
+    status: "unavailable" | "matched" | "difference";
+    component_total: string | null;
+    difference: string | null;
+    currency_code: string | null;
+    note: string;
+  };
+  issues: string[];
+}
+
+export interface BrokerageRowDecision {
+  row_id: string;
+  action: "import_new" | "link_duplicate" | "skip";
+  reason: string;
 }
 
 export interface RowDecision {
@@ -268,6 +355,8 @@ export const api = {
     request<Account>("/api/v1/accounts", json(body)),
   report: (id: string, date: string) =>
     request<AccountReport>(`/api/v1/accounts/${id}/report?as_of=${date}`),
+  brokerageReport: (id: string, date: string) =>
+    request<BrokerageReport>(`/api/v1/accounts/${id}/brokerage-report?as_of=${date}`),
   transactions: (id: string, offset = 0) =>
     request<Transaction[]>(
       `/api/v1/accounts/${id}/transactions?limit=25&offset=${offset}`,
@@ -332,6 +421,26 @@ export const api = {
       body,
     });
   },
+  previewBrokerage: (id: string, file: File) => {
+    const body = new FormData();
+    body.append("account_id", id);
+    body.append("file", file);
+    return request<BrokeragePreview>("/api/v1/imports/preview", {
+      method: "POST",
+      body,
+    });
+  },
+  refreshBrokeragePreview: (id: string) =>
+    request<BrokeragePreview>(`/api/v1/imports/${id}`),
+  commitBrokerage: (id: string, decisions: BrokerageRowDecision[]) =>
+    request<{
+      id: string;
+      status: string;
+      created_observations: number;
+      linked_duplicates: number;
+      skipped_rows: number;
+      already_imported: boolean;
+    }>(`/api/v1/imports/${id}/commit`, json({ decisions })),
   refreshPreview: (id: string) =>
     request<ImportPreview>(`/api/v1/imports/${id}`),
   commit: (id: string, decisions: RowDecision[], includeBalance: boolean) =>
