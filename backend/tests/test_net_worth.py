@@ -1,5 +1,12 @@
 """Acceptance coverage for dated, exact multi-currency net-worth reporting."""
 
+from datetime import date
+from decimal import Decimal
+
+from matapan.providers.ecb_fx import ECBFXObservation
+from matapan.services import ecb_fx
+
+
 def create_account(client, currency="CHF", institution=None):
     response = client.post(
         "/api/v1/accounts",
@@ -122,6 +129,43 @@ def test_dated_fx_manual_values_and_historical_comparison(client):
         isinstance(component["amount"], (str, type(None)))
         for component in report["components"]
     )
+
+
+def test_ecb_import_is_idempotent_and_derives_cross_rate_via_eur(client, monkeypatch):
+    account = create_account(client, "USD")
+    save_balance(client, account, "110.00", "2026-01-31")
+    set_reporting_currency(client, "CHF")
+    ecb_observations = [
+        ECBFXObservation("USD", date(2026, 1, 31), Decimal("1.10")),
+        ECBFXObservation("CHF", date(2026, 1, 31), Decimal("0.95")),
+    ]
+    monkeypatch.setattr(
+        ecb_fx,
+        "fetch_daily_reference_rates",
+        lambda start, end: ecb_observations,
+    )
+
+    first = client.post("/api/v1/fx-rates/ecb/sync", params={"as_of": "2026-01-31"})
+    second = client.post("/api/v1/fx-rates/ecb/sync", params={"as_of": "2026-01-31"})
+
+    assert first.status_code == 200, first.text
+    assert first.json()["observations_added"] == 2
+    assert second.status_code == 200, second.text
+    assert second.json()["observations_added"] == 0
+    assert second.json()["observations_unchanged"] == 2
+    rates = client.get("/api/v1/fx-rates").json()
+    assert {(item["base_currency"], item["quote_currency"]) for item in rates} == {
+        ("EUR", "USD"),
+        ("EUR", "CHF"),
+    }
+
+    report = client.get("/api/v1/net-worth", params={"as_of": "2026-01-31"}).json()
+    component = report["components"][0]
+    assert report["status"] == "complete"
+    assert Decimal(component["rate"]).quantize(Decimal("0.000001")) == Decimal("0.863636")
+    assert component["rate_as_of_date"] == "2026-01-31"
+    assert component["rate_source"].startswith("EUR cross via")
+    assert component["converted_amount"] == "95.00"
 
 
 def test_half_up_rounding_applies_to_each_converted_component(client):

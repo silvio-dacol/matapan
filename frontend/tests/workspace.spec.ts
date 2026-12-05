@@ -450,7 +450,23 @@ test("creates an Interactive Brokers account and reviews a dated holdings import
 
 test("builds a dated multi-currency net-worth report", async ({ page }) => {
   const errors: string[] = [];
+  let ecbSyncRequests = 0;
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/v1/fx-rates/ecb/sync**", (route) => {
+    ecbSyncRequests += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        source: "ECB daily reference rate (EXR; EUR base)",
+        start_date: "2026-01-24",
+        end_date: "2026-01-31",
+        observations_added: 0,
+        observations_unchanged: 0,
+        currencies: [],
+      }),
+    });
+  });
   await page.goto("/");
   await expect(page.getByText("Local API connected")).toBeAttached();
   await page.getByRole("button", { name: /Net worth/ }).click();
@@ -458,6 +474,7 @@ test("builds a dated multi-currency net-worth report", async ({ page }) => {
   await page.getByLabel("Net worth report as of").fill("2026-01-31");
   await page.getByLabel("Currency code").fill("CHF");
   await page.getByRole("button", { name: "Save reporting currency" }).click();
+  await expect.poll(() => ecbSyncRequests).toBeGreaterThan(0);
   const suffix = Date.now().toString();
   const homeName = "Home " + suffix;
   const mortgageName = "Mortgage " + suffix;

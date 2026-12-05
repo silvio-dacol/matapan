@@ -153,6 +153,18 @@ reporting currency. The rate is a decimal string and its source is retained:
       "source": "Example rate source"
     }
 
+To import the ECB daily reference rates for the report date and preceding seven
+days, call:
+
+    POST /api/v1/fx-rates/ecb/sync?as_of=2026-01-31
+
+This imports all currencies available in the ECB daily EUR-base series and is
+idempotent. Matapan derives a rate from currency A to currency B as
+`(B per EUR) / (A per EUR)`, using the latest observation date shared by both
+series. ECB reference rates are informational, not transaction rates. The ECB
+documents the [SDMX data API](https://data.ecb.europa.eu/help/api/data) and the
+[exchange-rate series examples](https://data.ecb.europa.eu/help/api/data-examples).
+
 Create a manual asset or liability together with its first dated value:
 
     POST /api/v1/tracked-items

@@ -4,6 +4,7 @@ import hashlib
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -253,15 +254,21 @@ def _resolve_value(
     return selected, candidates, selected is None
 
 
-def _select_rate(
-    session: Session, base_currency: str, quote_currency: str, as_of: date
+def _select_pair_rate(
+    session: Session,
+    base_currency: str,
+    quote_currency: str,
+    as_of: date,
+    *,
+    exact_date: bool = False,
 ) -> tuple[FxRate | None, list[dict], bool]:
+    date_filter = FxRate.as_of_date == as_of if exact_date else FxRate.as_of_date <= as_of
     rows = session.scalars(
         select(FxRate)
         .where(
             FxRate.base_currency == base_currency,
             FxRate.quote_currency == quote_currency,
-            FxRate.as_of_date <= as_of,
+            date_filter,
         )
         .order_by(FxRate.as_of_date.desc(), FxRate.recorded_at, FxRate.id)
     ).all()
@@ -275,6 +282,8 @@ def _select_rate(
             "rate": format(rate.rate, "f"),
             "source": rate.source,
             "as_of_date": rate.as_of_date,
+            "base_currency": base_currency,
+            "quote_currency": quote_currency,
         }
         for rate in latest
     ]
@@ -294,6 +303,102 @@ def _select_rate(
         (rate for rate in latest if resolution and rate.id == resolution.selected_rate_id), None
     )
     return selected, candidates, selected is None
+
+
+def _select_rate(
+    session: Session, base_currency: str, quote_currency: str, as_of: date
+) -> tuple[FxRate | SimpleNamespace | None, list[dict], bool, str | None, str | None]:
+    direct, candidates, conflict = _select_pair_rate(
+        session, base_currency, quote_currency, as_of
+    )
+    if base_currency == "EUR":
+        return direct, candidates, conflict, base_currency, quote_currency
+    # ECB observations are EUR-base. Use the latest date common to both legs so
+    # that a cross rate never combines observations from different days.
+    if quote_currency == "EUR":
+        if direct is not None or conflict:
+            return direct, candidates, conflict, base_currency, quote_currency
+        selected, candidates, conflict = _select_pair_rate(
+            session, "EUR", base_currency, as_of
+        )
+        if conflict:
+            return None, candidates, True, "EUR", base_currency
+        if selected is None:
+            return None, [], False, None, None
+        with localcontext() as context:
+            context.prec = 40
+            rate = Decimal(1) / selected.rate
+        return (
+            SimpleNamespace(
+                rate=rate,
+                as_of_date=selected.as_of_date,
+                source=f"EUR inverse via {selected.source}",
+            ),
+            [],
+            False,
+            None,
+            None,
+        )
+
+    base_dates = set(
+        session.scalars(
+            select(FxRate.as_of_date).where(
+                FxRate.base_currency == "EUR",
+                FxRate.quote_currency == base_currency,
+                FxRate.as_of_date <= as_of,
+            )
+        ).all()
+    )
+    quote_dates = set(
+        session.scalars(
+            select(FxRate.as_of_date).where(
+                FxRate.base_currency == "EUR",
+                FxRate.quote_currency == quote_currency,
+                FxRate.as_of_date <= as_of,
+            )
+        ).all()
+    )
+    common_dates = base_dates & quote_dates
+    if not common_dates:
+        return direct, candidates if conflict else [], conflict, (
+            base_currency if conflict else None
+        ), (quote_currency if conflict else None)
+    rate_date = max(common_dates)
+    base_rate, base_candidates, base_conflict = _select_pair_rate(
+        session, "EUR", base_currency, rate_date, exact_date=True
+    )
+    if base_conflict:
+        if direct is not None and direct.as_of_date >= base_candidates[0]["as_of_date"]:
+            return direct, [], False, None, None
+        return None, base_candidates, True, "EUR", base_currency
+    quote_rate, quote_candidates, quote_conflict = _select_pair_rate(
+        session, "EUR", quote_currency, rate_date, exact_date=True
+    )
+    if quote_conflict:
+        if direct is not None and direct.as_of_date >= quote_candidates[0]["as_of_date"]:
+            return direct, [], False, None, None
+        return None, quote_candidates, True, "EUR", quote_currency
+    if base_rate is None or quote_rate is None:
+        return direct, [], False, None, None
+    with localcontext() as context:
+        context.prec = 40
+        cross_rate = quote_rate.rate / base_rate.rate
+    cross = SimpleNamespace(
+        rate=cross_rate,
+        as_of_date=rate_date,
+        source=f"EUR cross via {base_rate.source} and {quote_rate.source}",
+    )
+    if direct is not None and direct.as_of_date >= cross.as_of_date:
+        return direct, [], False, None, None
+    if conflict and candidates and candidates[0]["as_of_date"] >= cross.as_of_date:
+        return None, candidates, True, base_currency, quote_currency
+    return (
+        cross,
+        [],
+        False,
+        None,
+        None,
+    )
 
 
 def _is_brokerage(account: Account) -> bool:
@@ -343,6 +448,8 @@ def _component(
         "rate": None,
         "rate_as_of_date": None,
         "rate_source": None,
+        "fx_resolution_base_currency": None,
+        "fx_resolution_quote_currency": None,
         "converted_amount": None,
         "signed_converted_amount": None,
         "fx_candidates": [],
@@ -392,18 +499,20 @@ def _component(
                 rate_source="same currency",
             )
         else:
-            selected_rate, candidates, conflict = _select_rate(
+            selected_rate, candidates, conflict, resolution_base, resolution_quote = _select_rate(
                 session, currency, reporting_currency, as_of
             )
             component["fx_candidates"] = candidates if conflict else []
             if conflict:
                 component["status"] = "fx_conflict"
+                component["fx_resolution_base_currency"] = resolution_base
+                component["fx_resolution_quote_currency"] = resolution_quote
                 add_issue(
                     "fx_conflict",
                     "blocker",
-                    f"Conflicting {currency}/{reporting_currency} rates exist for "
+                    f"Conflicting {resolution_base}/{resolution_quote} rates exist for "
                     f"{candidates[0]['as_of_date']}.",
-                    "Select the source rate to use for this currency pair and date.",
+                    "Select the source observation to use for this currency pair and date.",
                 )
                 selected_rate = None
             if selected_rate is None:
@@ -413,7 +522,8 @@ def _component(
                         "missing_fx",
                         "blocker",
                         f"No dated {currency}/{reporting_currency} rate is available.",
-                        f"Add a rate with base {currency} and quote {reporting_currency}.",
+                        f"Import ECB rates or add a rate with base {currency} and quote "
+                        f"{reporting_currency}.",
                     )
             else:
                 rate = selected_rate.rate
@@ -428,7 +538,7 @@ def _component(
                         "stale_fx",
                         "warning",
                         f"The {currency}/{reporting_currency} rate is {rate_age} days old.",
-                        "Add a more recent rate for this currency pair.",
+                        "Fetch ECB rates or add a more recent direct rate.",
                     )
                 with localcontext() as context:
                     context.prec = 64

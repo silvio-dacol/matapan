@@ -229,12 +229,12 @@ is blocked. Arithmetic agreement never proves that all historical data is presen
 
 1. Select **Net worth** in the sidebar and choose the report date.
 2. Set the reporting currency, such as CHF. This is the currency used for totals.
-3. For each other currency in the report, add a dated FX rate. Enter the direction
-   shown on the form: one unit of the base currency equals the quote amount. For
-   example, 1 EUR = 0.95 CHF is base EUR, quote CHF, rate 0.95. Name the rate
-   source. Matapan uses the latest rate on or before the report date; it does not
-   infer an inverse rate. Same-currency values use a rate of 1. Rates older than
-   seven days are flagged as stale.
+3. Use **Fetch ECB rates for report date** to import the preceding seven days of
+   daily EUR-base reference rates for all currencies published by the ECB. Matapan
+   derives cross-rates through EUR using a shared observation date. ECB rates are
+   informational reference rates, not transaction prices. If the ECB does not
+   publish a currency you need, add a dated direct rate manually. Same-currency
+   values use a rate of 1. Rates older than seven days are flagged as stale.
 4. Add assets and liabilities with the value date, currency, and source or note.
    Add a new dated valuation when the value changes; earlier values stay in history.
 5. Review each component's native value, converted contribution, observation date,
@@ -246,8 +246,9 @@ or cannot be converted. An unavailable component is not treated as zero. Histori
 change is shown only when both dates have complete evidence. Brokerage NAV is a
 reconciliation check and is never counted as another asset.
 
-FX rates are currently entered manually. Use a rate source you trust and keep its
-name and observation date with the saved rate.
+Imported ECB observations and manual rates retain their source and observation
+date. The ECB publishes daily reference rates on working days for a defined set of
+currencies; weekend and holiday dates have no new observation.
 
 ## 9. Return later or try a sample
 

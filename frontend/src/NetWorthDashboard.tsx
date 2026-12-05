@@ -13,6 +13,7 @@ import { Notice } from "./Notice";
 
 export default function NetWorthDashboard() {
   const [reportingCurrency, setReportingCurrency] = useState("");
+  const [reportingCurrencyDraft, setReportingCurrencyDraft] = useState("");
   const [quoteCurrency, setQuoteCurrency] = useState("");
   const [asOf, setAsOf] = useState(today);
   const [compareTo, setCompareTo] = useState("");
@@ -23,6 +24,7 @@ export default function NetWorthDashboard() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [ecbSyncing, setEcbSyncing] = useState(false);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -33,6 +35,7 @@ export default function NetWorthDashboard() {
       .then(([settings, savedItems, savedRates]) => {
         if (!active) return;
         setReportingCurrency(settings.reporting_currency || "");
+        setReportingCurrencyDraft(settings.reporting_currency || "");
         setQuoteCurrency(settings.reporting_currency || "");
         setItems(savedItems);
         setRates(savedRates);
@@ -54,6 +57,29 @@ export default function NetWorthDashboard() {
     return () => { active = false; };
   }, [asOf, compareTo, revision]);
 
+  useEffect(() => {
+    if (!reportingCurrency) return;
+    let active = true;
+    setEcbSyncing(true);
+    api.syncEcbFxRates(asOf)
+      .then((result) => {
+        if (!active) return;
+        setMessage(
+          result.observations_added
+            ? `Imported ${result.observations_added} ECB rates for ${result.currencies.length} currencies; refreshing the report.`
+            : result.currencies.length
+              ? "ECB reference rates are current for this report date; refreshing the report."
+              : "The ECB published no rates in this report window; available saved rates will be used.",
+        );
+        setRevision((value) => value + 1);
+      })
+      .catch((failure) => {
+        if (active) setError("Automatic ECB rate fetch failed: " + errorMessage(failure));
+      })
+      .finally(() => { if (active) setEcbSyncing(false); });
+    return () => { active = false; };
+  }, [asOf, reportingCurrency]);
+
   function changed() {
     setError("");
     setRevision((value) => value + 1);
@@ -67,6 +93,7 @@ export default function NetWorthDashboard() {
       const value = String(data.get("reporting-currency")).trim().toUpperCase();
       await api.setReportingCurrency(value);
       setReportingCurrency(value);
+      setReportingCurrencyDraft(value);
       setQuoteCurrency(value);
       setMessage("Reporting currency set to " + value + ".");
       changed();
@@ -136,6 +163,23 @@ export default function NetWorthDashboard() {
     finally { setBusy(false); }
   }
 
+  async function syncEcbRates() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const result = await api.syncEcbFxRates(asOf);
+      const count = result.observations_added;
+      setMessage(
+        count
+          ? `Imported ${count} ECB rates for ${result.currencies.length} currencies. Cross-rates are now available through EUR.`
+          : result.currencies.length
+            ? `ECB rates for ${calendarDate(result.start_date)} through ${calendarDate(result.end_date)} were already up to date.`
+            : `The ECB published no observations from ${calendarDate(result.start_date)} through ${calendarDate(result.end_date)}. Existing saved rates remain available.`,
+      );
+      changed();
+    } catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
   async function resolveValue(event: FormEvent<HTMLFormElement>, item: TrackedItem) {
     event.preventDefault();
     setBusy(true); setError(""); setMessage("");
@@ -159,13 +203,13 @@ export default function NetWorthDashboard() {
       const data = new FormData(event.currentTarget);
       const candidate = component.fx_candidates[0];
       await api.resolveFxRate({
-        base_currency: component.currency_code,
-        quote_currency: component.reporting_currency,
+        base_currency: component.fx_resolution_base_currency || component.currency_code,
+        quote_currency: component.fx_resolution_quote_currency || component.reporting_currency,
         as_of_date: candidate.as_of_date,
         selected_rate_id: String(data.get("selected-rate")),
         reason: String(data.get("reason")).trim(),
       });
-      setMessage("Selected the " + component.currency_code + "/" + component.reporting_currency + " source rate.");
+      setMessage("Selected the " + candidate.base_currency + "/" + candidate.quote_currency + " source rate.");
       changed();
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
@@ -213,7 +257,7 @@ export default function NetWorthDashboard() {
         <form onSubmit={saveReportingCurrency} className="form-grid">
           <label>Currency code
             <input name="reporting-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}"
-              value={reportingCurrency} onChange={(event) => setReportingCurrency(event.target.value.toUpperCase())}
+              value={reportingCurrencyDraft} onChange={(event) => setReportingCurrencyDraft(event.target.value.toUpperCase())}
               placeholder="CHF" />
           </label>
           <div className="button-row"><button className="primary" disabled={busy}>Save reporting currency</button></div>
@@ -291,7 +335,7 @@ export default function NetWorthDashboard() {
           <strong>{component.currency_code}/{component.reporting_currency} · {calendarDate(component.fx_candidates[0].as_of_date)}</strong>
           <label>Selected source rate<select name="selected-rate">
             {component.fx_candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>
-              1 {component.currency_code} = {formatDecimal(candidate.rate)} {component.reporting_currency} · {candidate.source}
+              1 {candidate.base_currency} = {formatDecimal(candidate.rate)} {candidate.quote_currency} · {candidate.source}
             </option>)}
           </select></label>
           <label>Reason<input name="reason" required maxLength={500} /></label>
@@ -300,8 +344,14 @@ export default function NetWorthDashboard() {
       </section>}
 
       <section className="panel" aria-labelledby="fx-rate-title">
-        <div className="section-heading"><div><span className="eyebrow">MANUAL FX OBSERVATIONS</span><h2 id="fx-rate-title">Dated exchange rates</h2></div></div>
-        <p className="muted compact">Enter a source rate in the direction shown: one base-currency unit equals the quote-currency amount. Rates are retained as dated evidence.</p>
+        <div className="section-heading"><div><span className="eyebrow">FX OBSERVATIONS</span><h2 id="fx-rate-title">Dated exchange rates</h2></div></div>
+        <p className="muted compact">Fetch daily ECB reference rates for the report date. Matapan stores EUR-base observations and derives cross-rates through EUR. ECB rates are informational reference rates, not transaction prices. Rates are retained as dated evidence.</p>
+        <button className="primary" disabled={busy || ecbSyncing} onClick={() => void syncEcbRates()}>
+          {ecbSyncing ? "Fetching ECB rates…" : "Fetch ECB rates for report date"}
+        </button>
+        <p className="muted compact">The fetch covers the selected report date and the preceding seven days, including all currencies published by the ECB. Weekends and other non-publication days have no observation.</p>
+        <h3>Enter a direct rate manually</h3>
+        <p className="muted compact">For a manual observation, one base-currency unit equals the quote-currency amount.</p>
         <form onSubmit={saveFxRate} className="form-grid">
           <label>Base currency<input name="base-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}"
             list="needed-currencies" placeholder={neededCurrencies[0] || "USD"} /></label>

@@ -49,7 +49,7 @@ Keep real bank exports outside Git; tests should use synthetic or anonymized sam
 
 ## Progress recap
 
-Updated **2026-12-01**, including multi-currency net-worth reporting.
+Updated **2026-12-05**, including ECB exchange-rate import.
 Matapan currently provides the first working account-import slice. It is **not yet
 the complete MVP** defined by [architecture v0.6](docs/mvp_architecture.md).
 The slice names below follow [the implementation guide](docs/mvp_code_structure.md);
@@ -113,8 +113,10 @@ they do not imply that all architecture milestones are complete.
   converts dated bank cash, brokerage cash, positions, and manual values, keeps NAV
   non-additive, shows provenance and freshness issues, and supports historical
   comparison when both dates have complete evidence. Converted components round
-  half up to two decimal places before totals are summed. FX rates are entered
-  manually; rates older than seven days are flagged.
+  half up to two decimal places before totals are summed. The user can import the
+  ECB's daily EUR-base reference rates for the selected report date; cross-rates
+  are derived from same-date EUR observations. Rates older than seven days are
+  flagged. ECB reference rates are informational and are not transaction prices.
 - **Working frontend:** a React/TypeScript account workspace with account creation,
   statement upload, duplicate and invalid-row review, import confirmation and
   cancellation, paginated activity, dated reports, and manual balance confirmation.
@@ -137,12 +139,12 @@ guide's suggested order:
    Synthetic fixtures cover the cash-inclusive path; the available real export
    lacks cash rows, so this last validation remains open. Keep private exports
    outside Git.
-2. **Multi-currency net worth (Slice 4):** the reporting, manual valuation, direct
-   FX entry, conversion, provenance, freshness, and complete-evidence comparison
-   path is implemented. Select whether manually maintained rates are sufficient
-   or whether a named FX provider and refresh workflow should be added. Current
-   rates must be entered in the direction from component currency to reporting
-   currency; inverse-rate inference is not performed.
+2. **Multi-currency net worth (Slice 4):** reporting, manual valuation, direct FX
+   entry, ECB reference-rate import, EUR cross-rate conversion, provenance,
+   freshness, and complete-evidence comparison are implemented. Validate coverage
+   for the currencies actually used. The ECB publishes reference rates for a
+   defined set of currencies on working days; these are informational rather than
+   transaction prices. Unsupported currencies can still use dated manual rates.
 3. **Safe self-hosted release:** private access/authentication appropriate to the
    deployment, Docker/Compose packaging, persistent storage configuration, and
    documented, tested consistent backup/restore. Current development servers bind

@@ -249,9 +249,14 @@ export interface NetWorthComponent {
   rate: string | null;
   rate_as_of_date: string | null;
   rate_source: string | null;
+  fx_resolution_base_currency: string | null;
+  fx_resolution_quote_currency: string | null;
   converted_amount: string | null;
   signed_converted_amount: string | null;
-  fx_candidates: { id: string; rate: string; source: string; as_of_date: string }[];
+  fx_candidates: {
+    id: string; rate: string; source: string; as_of_date: string;
+    base_currency: string; quote_currency: string;
+  }[];
   valuation_candidates: { id: string; amount: string; note: string | null }[];
   issues: NetWorthIssue[];
 }
@@ -511,6 +516,11 @@ export const api = {
   createFxRate: (body: {
     base_currency: string; quote_currency: string; as_of_date: string; rate: string; source: string;
   }) => request<FxRate>("/api/v1/fx-rates", json(body)),
+  syncEcbFxRates: (asOf: string) =>
+    request<{
+      source: string; start_date: string; end_date: string;
+      observations_added: number; observations_unchanged: number; currencies: string[];
+    }>("/api/v1/fx-rates/ecb/sync?as_of=" + encodeURIComponent(asOf), { method: "POST" }),
   resolveFxRate: (body: {
     base_currency: string; quote_currency: string; as_of_date: string;
     selected_rate_id: string; reason: string;

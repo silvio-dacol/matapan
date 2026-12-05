@@ -5,7 +5,7 @@ import re
 import secrets
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -57,6 +57,7 @@ from matapan.models import (
     Transaction,
 )
 from matapan.reports import account_report, balance_group_key
+from matapan.services import ecb_fx as ecb_fx_service
 from matapan.services import net_worth as net_worth_service
 from matapan.services import reconciliation_service as reconciliation
 from matapan.services.import_locks import import_batch_lock
@@ -745,6 +746,17 @@ def create_app(url: str | None = None) -> FastAPI:
         quote_currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
     ):
         return net_worth_service.fx_rates(session, base_currency, quote_currency)
+
+    @application.post("/api/v1/fx-rates/ecb/sync", tags=["FX"])
+    def sync_ecb_fx_rates(as_of: CalendarDate, session: DatabaseSession):
+        try:
+            return ecb_fx_service.sync_daily_reference_rates(
+                session, as_of - timedelta(days=7), as_of
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except ecb_fx_service.ECBFXProviderError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
 
     @application.post(
         "/api/v1/fx-rates",
