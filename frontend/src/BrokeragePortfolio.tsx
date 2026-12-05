@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, calendarDate, errorMessage, money } from "./api";
+import { api, calendarDate, errorMessage, formatDecimal, money } from "./api";
 import type { BrokerageReport } from "./api";
 import { Notice } from "./Notice";
 
 function quantity(value: string | null): string {
   if (value === null) return "Needs review";
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction ? `${grouped}.${fraction}` : grouped;
+  return formatDecimal(value);
 }
 
 export default function BrokeragePortfolio({

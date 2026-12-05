@@ -225,7 +225,31 @@ an already reconciled interval, retire the old spanning ghost before reviewing t
 two new intervals. A calculation that depends on uncertain timezone/DST ordering
 is blocked. Arithmetic agreement never proves that all historical data is present.
 
-## 8. Return later or try a sample
+## 8. Build a net-worth report
+
+1. Select **Net worth** in the sidebar and choose the report date.
+2. Set the reporting currency, such as CHF. This is the currency used for totals.
+3. For each other currency in the report, add a dated FX rate. Enter the direction
+   shown on the form: one unit of the base currency equals the quote amount. For
+   example, 1 EUR = 0.95 CHF is base EUR, quote CHF, rate 0.95. Name the rate
+   source. Matapan uses the latest rate on or before the report date; it does not
+   infer an inverse rate. Same-currency values use a rate of 1. Rates older than
+   seven days are flagged as stale.
+4. Add assets and liabilities with the value date, currency, and source or note.
+   Add a new dated valuation when the value changes; earlier values stay in history.
+5. Review each component's native value, converted contribution, observation date,
+   source, and any issue. If two same-date values or FX rates conflict, select one
+   and give a reason. Both observations and the selection reason are retained.
+
+The report may show a **known subtotal** when some values are missing, conflicted,
+or cannot be converted. An unavailable component is not treated as zero. Historical
+change is shown only when both dates have complete evidence. Brokerage NAV is a
+reconciliation check and is never counted as another asset.
+
+FX rates are currently entered manually. Use a rate source you trust and keep its
+name and observation date with the saved rate.
+
+## 9. Return later or try a sample
 
 Accounts, confirmed imports, and saved balance observations persist after you close
 the browser or stop the servers. The default database is
@@ -248,7 +272,7 @@ practice account separate from your real accounts.
 
 Keep real financial exports outside the Git repository.
 
-## 9. Common problems
+## 10. Common problems
 
 - **The page will not open:** check that the frontend terminal is still running
   and open the printed local address, normally <http://127.0.0.1:5173>.

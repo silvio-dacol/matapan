@@ -16,6 +16,9 @@ def statement_csv(
     position_value="1000.00",
     cash="250.50",
     nav="1250.50",
+    position_currency="EUR",
+    cash_currency="EUR",
+    nav_currency="EUR",
 ) -> bytes:
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
@@ -44,7 +47,7 @@ def statement_csv(
             "Data",
             "Summary",
             "Stocks",
-            "EUR",
+            position_currency,
             "SYNTH",
             "Synthetic Security",
             quantity,
@@ -54,9 +57,9 @@ def statement_csv(
         ]
     )
     writer.writerow(["Cash Report", "Header", "Currency Summary", "Currency", "Ending Cash"])
-    writer.writerow(["Cash Report", "Data", "Total", "EUR", cash])
+    writer.writerow(["Cash Report", "Data", "Total", cash_currency, cash])
     writer.writerow(["Net Asset Value", "Header", "Asset Class", "Currency", "Current Total"])
-    writer.writerow(["Net Asset Value", "Data", "Total", "EUR", nav])
+    writer.writerow(["Net Asset Value", "Data", "Total", nav_currency, nav])
     return output.getvalue().encode("utf-8-sig")
 
 
@@ -199,3 +202,50 @@ def test_conflicting_snapshot_requires_review_and_preserves_both_values(client):
         row["decision_history"][0]["reason"] == "Keep the existing statement value"
         for row in reviewed
     )
+
+
+def test_multicurrency_components_reconcile_to_nav_only_after_fx_and_nav_is_not_added(client):
+    target = account(client)
+    source = statement_csv(
+        position_currency="USD",
+        cash_currency="EUR",
+        nav_currency="EUR",
+        position_value="1000.00",
+        cash="250.00",
+        nav="1150.00",
+    )
+    plan = preview(client, target, source)
+    committed = client.post(f"/api/v1/imports/{plan['id']}/commit", json={"decisions": []})
+    assert committed.status_code == 200, committed.text
+
+    brokerage = client.get(
+        f"/api/v1/accounts/{target['id']}/brokerage-report",
+        params={"as_of": "2025-10-31"},
+    ).json()
+    assert brokerage["reconciliation"]["status"] == "unavailable"
+    assert "currencies" in brokerage["reconciliation"]["note"]
+
+    settings = client.put(
+        "/api/v1/settings/reporting-currency", json={"reporting_currency": "EUR"}
+    )
+    assert settings.status_code == 200
+    rate = client.post(
+        "/api/v1/fx-rates",
+        json={
+            "base_currency": "USD",
+            "quote_currency": "EUR",
+            "as_of_date": "2025-10-31",
+            "rate": "0.9",
+            "source": "Synthetic test rate",
+        },
+    )
+    assert rate.status_code == 201, rate.text
+
+    report = client.get(
+        "/api/v1/net-worth", params={"as_of": "2025-10-31"}
+    ).json()
+    assert report["status"] == "complete"
+    assert report["known_assets_total"] == "1150.00"
+    assert report["net_worth"] == "1150.00"
+    assert {item["kind"] for item in report["components"]} == {"cash", "investment"}
+    assert all(item["kind"] != "aggregate" for item in report["components"])

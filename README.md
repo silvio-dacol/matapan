@@ -49,7 +49,7 @@ Keep real bank exports outside Git; tests should use synthetic or anonymized sam
 
 ## Progress recap
 
-Updated **2026-11-19**, including the first brokerage import workflow.
+Updated **2026-12-01**, including multi-currency net-worth reporting.
 Matapan currently provides the first working account-import slice. It is **not yet
 the complete MVP** defined by [architecture v0.6](docs/mvp_architecture.md).
 The slice names below follow [the implementation guide](docs/mvp_code_structure.md);
@@ -58,7 +58,7 @@ they do not imply that all architecture milestones are complete.
 ### What is implemented
 
 - **Local backend and persistence:** FastAPI, SQLite/SQLAlchemy, exact decimal
-  money storage, and incremental Alembic migrations through `0004_review_decisions`.
+  money storage, and incremental Alembic migrations through `0007_net_worth`.
   Startup checks the migration revision; existing data is
   preserved rather than recreated.
 - **Accounts:** create, list, and read accounts; delete empty accounts through the
@@ -105,6 +105,16 @@ they do not imply that all architecture milestones are complete.
   positions or per-currency cash; missing sections are called out in the preview.
   The supplied export has detailed positions and NAV but no per-currency ending
   cash, so it supports holdings review without a complete component reconciliation.
+  Synthetic cash-inclusive fixtures exercise the full same-currency comparison and
+  confirm that NAV is never added to positions and cash.
+- **Multi-currency net worth (Slice 4, initial implementation):** choose a reporting
+  currency, enter dated FX observations with explicit base/quote direction and
+  source, and add manual assets and liabilities with dated valuations. The report
+  converts dated bank cash, brokerage cash, positions, and manual values, keeps NAV
+  non-additive, shows provenance and freshness issues, and supports historical
+  comparison when both dates have complete evidence. Converted components round
+  half up to two decimal places before totals are summed. FX rates are entered
+  manually; rates older than seven days are flagged.
 - **Working frontend:** a React/TypeScript account workspace with account creation,
   statement upload, duplicate and invalid-row review, import confirmation and
   cancellation, paginated activity, dated reports, and manual balance confirmation.
@@ -122,25 +132,28 @@ they do not imply that all architecture milestones are complete.
 The core of **Slice 2: reconciliation** is implemented. Remaining work, in the
 guide's suggested order:
 
-1. **Brokerage (Slice 3):** validate full component reconciliation with an
-   Interactive Brokers Activity Statement that includes per-currency ending cash.
-   The supplied export exercises detailed holdings and NAV parsing, but lacks those
-   cash rows. The private export stays outside Git.
-2. **Multi-currency net worth (Slice 4):** reporting-currency settings, dated FX with
-   explicit source and rounding rules, manual assets/liabilities and their dated
-   valuations, and consolidated cash + investments + assets - liabilities. Add
-   component drill-down, meaningful historical comparisons, freshness and
-   actionable reliability warnings. Current account cash reports are not a
-   consolidated net-worth report.
+1. **Brokerage (Slice 3):** validate the import and component comparison against a
+   real Interactive Brokers Activity Statement with per-currency ending cash.
+   Synthetic fixtures cover the cash-inclusive path; the available real export
+   lacks cash rows, so this last validation remains open. Keep private exports
+   outside Git.
+2. **Multi-currency net worth (Slice 4):** the reporting, manual valuation, direct
+   FX entry, conversion, provenance, freshness, and complete-evidence comparison
+   path is implemented. Select whether manually maintained rates are sufficient
+   or whether a named FX provider and refresh workflow should be added. Current
+   rates must be entered in the direction from component currency to reporting
+   currency; inverse-rate inference is not performed.
 3. **Safe self-hosted release:** private access/authentication appropriate to the
    deployment, Docker/Compose packaging, persistent storage configuration, and
    documented, tested consistent backup/restore. Current development servers bind
    to loopback; production deployment is not complete.
-4. **Complete MVP acceptance coverage:** extend tests for the new features,
-   including late-import adjustment revision, no double-counted cash/NAV,
-   multi-currency valuation, preserved correction history, and restored-report
-   reproducibility. Use architecture sections 8, 13.9, and 14.9 as the acceptance
-   checklist before declaring the MVP complete.
+4. **Complete MVP acceptance coverage:** run the scenarios in architecture
+   sections 8, 13.9, and 14.9 against the finished workflows. Existing tests now
+   cover late-import adjustment revision, non-additive NAV, dated multi-currency
+   conversion, conflicts, and historical comparison. Add explicit checks that
+   time-correction audit history survives review and that a restored database
+   reproduces the consolidated net-worth report; the current restore check covers
+   checkpoint reporting.
 
 **Future account organization update:** group accounts by institution in the
 frontend (for example, Revolut or SEB), retaining the existing account appearance

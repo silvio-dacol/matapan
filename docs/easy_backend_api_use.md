@@ -134,7 +134,49 @@ movements; overlapping statements may need duplicate review.
 
 Keep real financial CSV files outside the Git repository.
 
-## 8. Delete an empty account
+## 8. Configure and read net worth
+
+Set the reporting currency:
+
+    PUT /api/v1/settings/reporting-currency
+    {"reporting_currency": "CHF"}
+
+Add a dated FX observation in the explicit direction from component currency to
+reporting currency. The rate is a decimal string and its source is retained:
+
+    POST /api/v1/fx-rates
+    {
+      "base_currency": "EUR",
+      "quote_currency": "CHF",
+      "as_of_date": "2026-01-31",
+      "rate": "0.95",
+      "source": "Example rate source"
+    }
+
+Create a manual asset or liability together with its first dated value:
+
+    POST /api/v1/tracked-items
+    {
+      "kind": "asset",
+      "name": "Home",
+      "currency_code": "CHF",
+      "as_of_date": "2026-01-31",
+      "amount": "500000.00",
+      "note": "Manual estimate"
+    }
+
+Use **GET /api/v1/net-worth?as_of=2026-01-31** for the consolidated report.
+Add &compare_to=2025-12-31 to request a historical comparison. Each converted
+component rounds half up to 0.01 before totals are summed. The report returns
+partial or unavailable status when a value or dated rate is missing or unresolved;
+NAV remains reconciliation evidence and is never added to holdings and cash.
+
+Use **GET /api/v1/tracked-items** and **GET /api/v1/fx-rates** to inspect saved
+observations. Add later asset or liability values with
+**POST /api/v1/tracked-items/{item_id}/valuations**. These records are append-only;
+same-date conflicts require an explicit selection with a reason.
+
+## 9. Delete an empty account
 
 Use this to remove an account created by mistake before adding any data.
 

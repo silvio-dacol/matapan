@@ -370,3 +370,106 @@ class PortfolioAggregateSnapshot(Base):
     currency_code: Mapped[str] = mapped_column(String(3))
     as_of_date: Mapped[date] = mapped_column(Date())
     amount: Mapped[Decimal] = mapped_column(ExactDecimal())
+
+
+class TrackedItem(Base):
+    """A manually maintained asset or liability with dated value observations."""
+
+    __tablename__ = "tracked_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('asset', 'liability')", name="ck_tracked_item_kind"),
+        CheckConstraint(
+            "currency_code GLOB '[A-Z][A-Z][A-Z]'", name="ck_tracked_item_currency"
+        ),
+        CheckConstraint("length(name) BETWEEN 1 AND 120", name="ck_tracked_item_name"),
+        Index("ix_tracked_item_kind_name", "kind", "name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    kind: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(120))
+    currency_code: Mapped[str] = mapped_column(String(3))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class TrackedItemValue(Base):
+    """Append-only manual valuation for one tracked asset or liability."""
+
+    __tablename__ = "tracked_item_values"
+    __table_args__ = (
+        CheckConstraint("length(amount) BETWEEN 1 AND 64", name="ck_tracked_item_value_amount"),
+        Index("ix_tracked_value_item_date", "item_id", "as_of_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(
+        ForeignKey("tracked_items.id", ondelete="RESTRICT")
+    )
+    as_of_date: Mapped[date] = mapped_column(Date())
+    amount: Mapped[Decimal] = mapped_column(ExactDecimal())
+    source: Mapped[str] = mapped_column(String(120), default="manual")
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class TrackedValueResolution(Base):
+    """Append-only selection of one value when same-date valuations conflict."""
+
+    __tablename__ = "tracked_value_resolutions"
+    __table_args__ = (Index("ix_tracked_value_resolution_group", "item_id", "group_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(
+        ForeignKey("tracked_items.id", ondelete="RESTRICT")
+    )
+    group_key: Mapped[str] = mapped_column(String(64))
+    selected_value_id: Mapped[str] = mapped_column(
+        ForeignKey("tracked_item_values.id", ondelete="RESTRICT")
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class FxRate(Base):
+    """Dated source observation where one unit of base buys rate units of quote."""
+
+    __tablename__ = "fx_rates"
+    __table_args__ = (
+        CheckConstraint(
+            "base_currency GLOB '[A-Z][A-Z][A-Z]'", name="ck_fx_rate_base_currency"
+        ),
+        CheckConstraint(
+            "quote_currency GLOB '[A-Z][A-Z][A-Z]'", name="ck_fx_rate_quote_currency"
+        ),
+        CheckConstraint("base_currency != quote_currency", name="ck_fx_rate_pair"),
+        CheckConstraint("length(rate) BETWEEN 1 AND 64", name="ck_fx_rate_value"),
+        Index("ix_fx_rate_pair_date", "base_currency", "quote_currency", "as_of_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    base_currency: Mapped[str] = mapped_column(String(3))
+    quote_currency: Mapped[str] = mapped_column(String(3))
+    as_of_date: Mapped[date] = mapped_column(Date())
+    rate: Mapped[Decimal] = mapped_column(ExactDecimal())
+    source: Mapped[str] = mapped_column(String(120))
+    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class FxRateResolution(Base):
+    """Append-only source selection for conflicting rates on one pair and date."""
+
+    __tablename__ = "fx_rate_resolutions"
+    __table_args__ = (
+        Index("ix_fx_rate_resolution_group", "base_currency", "quote_currency", "group_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    base_currency: Mapped[str] = mapped_column(String(3))
+    quote_currency: Mapped[str] = mapped_column(String(3))
+    as_of_date: Mapped[date] = mapped_column(Date())
+    group_key: Mapped[str] = mapped_column(String(64))
+    selected_rate_id: Mapped[str] = mapped_column(
+        ForeignKey("fx_rates.id", ondelete="RESTRICT")
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

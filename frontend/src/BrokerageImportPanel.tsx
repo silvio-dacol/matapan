@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, ApiError, calendarDate, errorMessage, money } from "./api";
+import { api, ApiError, calendarDate, errorMessage, formatDecimal, money } from "./api";
 import type { Account, BrokeragePreview, BrokerageRowDecision } from "./api";
 import { Notice } from "./Notice";
 
@@ -255,7 +255,7 @@ export default function BrokerageImportPanel({
                     <td>
                       <span className="transaction-description">{row.symbol || row.description || (row.record_type === "aggregate" ? "Portfolio aggregate" : row.currency_code || "Cash")}</span>
                       {row.symbol && row.description && row.description !== row.symbol && <span className="cell-subtitle">{row.description}</span>}
-                      <span className="cell-subtitle">{row.asset_category || row.currency_code || ""}{row.quantity ? ` · Qty ${row.quantity}` : ""}</span>
+                      <span className="cell-subtitle">{row.asset_category || row.currency_code || ""}{row.quantity ? ` · Qty ${formatDecimal(row.quantity)}` : ""}</span>
                       {row.record_type === "aggregate" && <span className="cell-subtitle">Reconciliation evidence only; excluded from component totals.</span>}
                       {row.duplicate_of_row_id && <span className="cell-subtitle">Linked to prior source row {row.duplicate_of_row_id.slice(0, 8)}.</span>}
                       {row.errors.map((item) => <span className="cell-subtitle" key={item}>{item}</span>)}

@@ -9,7 +9,7 @@ import hashlib
 import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import or_, select, update
@@ -488,12 +488,20 @@ def evaluate(session: Session, account: Account, period: Reconciliation) -> dict
             }
         )
     elif difference != 0:
+        with localcontext() as context:
+            context.prec = max(
+                64,
+                difference.adjusted() + 3,
+                len(difference.as_tuple().digits) + 3,
+            )
+            context.rounding = ROUND_HALF_UP
+            difference_display = format(difference, ",.2f")
         diagnostics.append(
             {
                 "code": "unresolved_difference",
                 "message": (
                     "The confirmed closing balance differs from the calculated balance by "
-                    f"{format(difference, 'f')} {period.currency_code}."
+                    f"{difference_display} {period.currency_code}."
                 ),
                 "action": (
                     "Investigate imports and row decisions, then confirm the proposed synthetic "

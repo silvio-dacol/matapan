@@ -47,13 +47,17 @@ from matapan.models import (
     BalanceResolution,
     BrokerageImportDecisionAudit,
     BrokerageImportRow,
+    FxRate,
     ImportBatch,
     ImportDecisionAudit,
     ImportRow,
     ManualTransactionSource,
+    TrackedItem,
+    TrackedItemValue,
     Transaction,
 )
 from matapan.reports import account_report, balance_group_key
+from matapan.services import net_worth as net_worth_service
 from matapan.services import reconciliation_service as reconciliation
 from matapan.services.import_locks import import_batch_lock
 
@@ -211,6 +215,106 @@ class MatapanTimezoneRead(BaseModel):
 
 class MatapanTimezoneUpdate(RequestModel):
     default_statement_timezone: str = Field(min_length=1, max_length=100)
+
+
+class ReportingCurrencyRead(BaseModel):
+    reporting_currency: str | None
+
+
+class ReportingCurrencyUpdate(RequestModel):
+    reporting_currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+    @field_validator("reporting_currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+
+class TrackedItemCreate(RequestModel):
+    kind: Literal["asset", "liability"]
+    name: str = Field(min_length=1, max_length=120)
+    currency_code: str = Field(pattern=r"^[A-Z]{3}$")
+    as_of_date: CalendarDate
+    amount: Decimal = Field(max_digits=28, decimal_places=8, allow_inf_nan=False)
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("currency_code", mode="before")
+    @classmethod
+    def normalize_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("amount", mode="before", json_schema_input_type=str)
+    @classmethod
+    def exact_amount(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"(0|[1-9][0-9]*)(\.[0-9]{1,8})?", value
+        ):
+            raise ValueError("Send a non-negative amount as a decimal string")
+        return Decimal(value)
+
+
+class TrackedValueCreate(RequestModel):
+    as_of_date: CalendarDate
+    amount: Decimal = Field(max_digits=28, decimal_places=8, allow_inf_nan=False)
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("amount", mode="before", json_schema_input_type=str)
+    @classmethod
+    def exact_amount(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"(0|[1-9][0-9]*)(\.[0-9]{1,8})?", value
+        ):
+            raise ValueError("Send a non-negative amount as a decimal string")
+        return Decimal(value)
+
+
+class TrackedValueResolutionCreate(RequestModel):
+    selected_value_id: UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class FxRateCreate(RequestModel):
+    base_currency: str = Field(pattern=r"^[A-Z]{3}$")
+    quote_currency: str = Field(pattern=r"^[A-Z]{3}$")
+    as_of_date: CalendarDate
+    rate: Decimal = Field(max_digits=32, decimal_places=16, allow_inf_nan=False)
+    source: str = Field(min_length=1, max_length=120)
+
+    @field_validator("base_currency", "quote_currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("rate", mode="before", json_schema_input_type=str)
+    @classmethod
+    def exact_rate(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"(0|[1-9][0-9]*)(\.[0-9]{1,16})?", value
+        ):
+            raise ValueError("Send the FX rate as a positive decimal string")
+        rate = Decimal(value)
+        if rate <= 0:
+            raise ValueError("FX rate must be greater than zero")
+        return rate
+
+    @model_validator(mode="after")
+    def currencies_must_differ(self):
+        if self.base_currency == self.quote_currency:
+            raise ValueError("Base and quote currencies must differ")
+        return self
+
+
+class FxRateResolutionCreate(RequestModel):
+    base_currency: str = Field(pattern=r"^[A-Z]{3}$")
+    quote_currency: str = Field(pattern=r"^[A-Z]{3}$")
+    as_of_date: CalendarDate
+    selected_rate_id: UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("base_currency", "quote_currency", mode="before")
+    @classmethod
+    def normalize_currency(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class AdjustmentDecision(RequestModel):
@@ -517,6 +621,161 @@ def create_app(url: str | None = None) -> FastAPI:
             setting.value = payload.default_statement_timezone
         session.commit()
         return {"default_statement_timezone": setting.value}
+
+    @application.get(
+        "/api/v1/settings/reporting-currency",
+        response_model=ReportingCurrencyRead,
+        tags=["Settings"],
+    )
+    def read_reporting_currency(session: DatabaseSession):
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        return {"reporting_currency": setting.value if setting else None}
+
+    @application.put(
+        "/api/v1/settings/reporting-currency",
+        response_model=ReportingCurrencyRead,
+        tags=["Settings"],
+    )
+    def set_reporting_currency(
+        payload: ReportingCurrencyUpdate, session: DatabaseSession
+    ):
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        if setting is None:
+            setting = AppSetting(
+                key=net_worth_service.REPORTING_CURRENCY_SETTING,
+                value=payload.reporting_currency,
+            )
+            session.add(setting)
+        else:
+            setting.value = payload.reporting_currency
+        session.commit()
+        return {"reporting_currency": setting.value}
+
+    @application.get("/api/v1/net-worth", tags=["Reports"])
+    def read_net_worth(
+        as_of: CalendarDate,
+        session: DatabaseSession,
+        compare_to: CalendarDate | None = None,
+    ):
+        return net_worth_service.net_worth_report(session, as_of, compare_to)
+
+    @application.get("/api/v1/tracked-items", tags=["Assets and liabilities"])
+    def list_tracked_items(session: DatabaseSession):
+        return net_worth_service.tracked_items(session)
+
+    @application.post(
+        "/api/v1/tracked-items",
+        status_code=status.HTTP_201_CREATED,
+        tags=["Assets and liabilities"],
+    )
+    def create_tracked_item(payload: TrackedItemCreate, session: DatabaseSession):
+        item = TrackedItem(
+            kind=payload.kind,
+            name=payload.name,
+            currency_code=payload.currency_code,
+        )
+        session.add(item)
+        session.flush()
+        session.add(
+            TrackedItemValue(
+                item_id=item.id,
+                as_of_date=payload.as_of_date,
+                amount=payload.amount,
+                source="manual",
+                note=payload.note,
+            )
+        )
+        session.commit()
+        return next(
+            value for value in net_worth_service.tracked_items(session) if value["id"] == item.id
+        )
+
+    @application.post(
+        "/api/v1/tracked-items/{item_id}/valuations",
+        status_code=status.HTTP_201_CREATED,
+        tags=["Assets and liabilities"],
+    )
+    def add_tracked_value(
+        item_id: UUID, payload: TrackedValueCreate, session: DatabaseSession
+    ):
+        item = session.get(TrackedItem, str(item_id))
+        if item is None:
+            raise HTTPException(status_code=404, detail="Tracked item not found")
+        value = TrackedItemValue(
+            item_id=item.id,
+            as_of_date=payload.as_of_date,
+            amount=payload.amount,
+            source="manual",
+            note=payload.note,
+        )
+        session.add(value)
+        session.commit()
+        return {
+            "id": value.id,
+            "item_id": value.item_id,
+            "as_of_date": value.as_of_date,
+            "amount": format(value.amount, "f"),
+            "source": value.source,
+            "note": value.note,
+            "recorded_at": value.recorded_at,
+        }
+
+    @application.post(
+        "/api/v1/tracked-items/{item_id}/valuation-resolution",
+        tags=["Assets and liabilities"],
+    )
+    def select_tracked_value(
+        item_id: UUID,
+        payload: TrackedValueResolutionCreate,
+        session: DatabaseSession,
+    ):
+        if session.get(TrackedItem, str(item_id)) is None:
+            raise HTTPException(status_code=404, detail="Tracked item not found")
+        try:
+            return net_worth_service.resolve_tracked_value(
+                session, str(item_id), str(payload.selected_value_id), payload.reason
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.get("/api/v1/fx-rates", tags=["FX"])
+    def list_fx_rates(
+        session: DatabaseSession,
+        base_currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
+        quote_currency: str | None = Query(default=None, pattern=r"^[A-Z]{3}$"),
+    ):
+        return net_worth_service.fx_rates(session, base_currency, quote_currency)
+
+    @application.post(
+        "/api/v1/fx-rates",
+        status_code=status.HTTP_201_CREATED,
+        tags=["FX"],
+    )
+    def create_fx_rate(payload: FxRateCreate, session: DatabaseSession):
+        rate = FxRate(
+            base_currency=payload.base_currency,
+            quote_currency=payload.quote_currency,
+            as_of_date=payload.as_of_date,
+            rate=payload.rate,
+            source=payload.source,
+        )
+        session.add(rate)
+        session.commit()
+        return net_worth_service.fx_rate_view(rate)
+
+    @application.post("/api/v1/fx-rates/resolution", tags=["FX"])
+    def select_fx_rate(payload: FxRateResolutionCreate, session: DatabaseSession):
+        try:
+            return net_worth_service.resolve_fx_rate(
+                session,
+                payload.base_currency,
+                payload.quote_currency,
+                payload.as_of_date,
+                str(payload.selected_rate_id),
+                payload.reason,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @application.get("/api/v1/accounts/{account_id}/reconciliations", tags=["Reconciliation"])
     def list_reconciliations(account_id: UUID, session: DatabaseSession):

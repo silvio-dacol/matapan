@@ -224,6 +224,86 @@ export interface BrokerageReport {
   issues: string[];
 }
 
+export interface NetWorthIssue {
+  code: string;
+  severity: "blocker" | "warning" | "information";
+  target: string;
+  message: string;
+  action: string;
+}
+
+export interface NetWorthComponent {
+  kind: "cash" | "investment" | "asset" | "liability";
+  name: string;
+  item_id: string | null;
+  currency_code: string;
+  amount: string | null;
+  as_of_date: string | null;
+  age_days: number | null;
+  source: string | null;
+  source_ids: string[];
+  note: string | null;
+  status: "available" | "missing" | "conflict" | "fx_conflict" | "missing_fx";
+  carried_forward: boolean;
+  reporting_currency: string;
+  rate: string | null;
+  rate_as_of_date: string | null;
+  rate_source: string | null;
+  converted_amount: string | null;
+  signed_converted_amount: string | null;
+  fx_candidates: { id: string; rate: string; source: string; as_of_date: string }[];
+  valuation_candidates: { id: string; amount: string; note: string | null }[];
+  issues: NetWorthIssue[];
+}
+
+export interface NetWorthReport {
+  as_of_date: string;
+  reporting_currency: string | null;
+  status: "complete" | "partial" | "unavailable";
+  net_worth: string | null;
+  known_assets_total: string | null;
+  known_liabilities_total: string | null;
+  rounding_rule: string;
+  fx_max_age_days: number;
+  components: NetWorthComponent[];
+  issues: NetWorthIssue[];
+  comparison: {
+    as_of_date: string;
+    status: "complete" | "partial" | "unavailable";
+    net_worth: string | null;
+    change: string | null;
+    message: string | null;
+  } | null;
+}
+
+export interface TrackedItem {
+  id: string;
+  kind: "asset" | "liability";
+  name: string;
+  currency_code: string;
+  created_at: string;
+  valuations: {
+    id: string;
+    as_of_date: string;
+    amount: string;
+    source: string;
+    note: string | null;
+    recorded_at: string;
+    resolution_history: { reason: string; created_at: string }[];
+  }[];
+}
+
+export interface FxRate {
+  id: string;
+  base_currency: string;
+  quote_currency: string;
+  as_of_date: string;
+  rate: string;
+  source: string;
+  recorded_at: string;
+  resolution_history: { reason: string; created_at: string }[];
+}
+
 export interface BrokerageRowDecision {
   row_id: string;
   action: "import_new" | "link_duplicate" | "skip";
@@ -405,6 +485,36 @@ export const api = {
     request<{ default_statement_timezone: string }>("/api/v1/settings/timezone", {
       ...json({ default_statement_timezone: zone }), method: "PUT",
     }),
+  reportingCurrency: () =>
+    request<{ reporting_currency: string | null }>("/api/v1/settings/reporting-currency"),
+  setReportingCurrency: (reporting_currency: string) =>
+    request<{ reporting_currency: string }>("/api/v1/settings/reporting-currency", {
+      ...json({ reporting_currency }), method: "PUT",
+    }),
+  netWorth: (asOf: string, compareTo?: string) =>
+    request<NetWorthReport>(
+      "/api/v1/net-worth?as_of=" + encodeURIComponent(asOf) +
+        (compareTo ? "&compare_to=" + encodeURIComponent(compareTo) : ""),
+    ),
+  trackedItems: () => request<TrackedItem[]>("/api/v1/tracked-items"),
+  createTrackedItem: (body: {
+    kind: "asset" | "liability"; name: string; currency_code: string;
+    as_of_date: string; amount: string; note: string | null;
+  }) => request<TrackedItem>("/api/v1/tracked-items", json(body)),
+  addTrackedValue: (id: string, body: { as_of_date: string; amount: string; note: string | null }) =>
+    request<TrackedItem["valuations"][number]>("/api/v1/tracked-items/" + id + "/valuations", json(body)),
+  resolveTrackedValue: (id: string, selected_value_id: string, reason: string) =>
+    request<{ id: string; selected_value_id: string }>(
+      "/api/v1/tracked-items/" + id + "/valuation-resolution", json({ selected_value_id, reason }),
+    ),
+  fxRates: () => request<FxRate[]>("/api/v1/fx-rates"),
+  createFxRate: (body: {
+    base_currency: string; quote_currency: string; as_of_date: string; rate: string; source: string;
+  }) => request<FxRate>("/api/v1/fx-rates", json(body)),
+  resolveFxRate: (body: {
+    base_currency: string; quote_currency: string; as_of_date: string;
+    selected_rate_id: string; reason: string;
+  }) => request<{ id: string; selected_rate_id: string }>("/api/v1/fx-rates/resolution", json(body)),
   reconciliations: (id: string) =>
     request<Reconciliation[]>(`/api/v1/accounts/${id}/reconciliations`),
   adjustment: (id: string, signature: string, reason: string, reverse = false) =>
@@ -460,11 +570,44 @@ export function errorMessage(error: unknown): string {
     : "Something went wrong. Please retry.";
 }
 
-// Format the decimal text directly, preserving all digits without Number/parseFloat.
+const DECIMAL_TEXT = /^([+-]?)(\d+)(?:\.(\d*))?$/;
+
+// Round decimal text half up without passing through binary floats.
+export function roundToTwoDecimals(value: string): string {
+  const match = DECIMAL_TEXT.exec(value);
+  if (!match) return value;
+
+  const [, sign, whole, fraction = ""] = match;
+  let minorUnits = BigInt(whole + fraction.slice(0, 2).padEnd(2, "0"));
+  if ((fraction[2] ?? "0") >= "5") minorUnits += 1n;
+
+  const rounded = minorUnits.toString().padStart(3, "0");
+  const roundedWhole = rounded.slice(0, -2);
+  const roundedFraction = rounded.slice(-2);
+  const negative = sign === "-" && minorUnits !== 0n;
+  return (negative ? "-" : "") + roundedWhole + "." + roundedFraction;
+}
+
+// Format non-currency decimals, such as share quantities, to at most two places.
+export function formatDecimal(value: string | null): string {
+  if (value === null) return "Not available";
+  if (!DECIMAL_TEXT.test(value)) return value;
+
+  const rounded = roundToTwoDecimals(value);
+  const negative = rounded.startsWith("-");
+  const [integer, fraction = ""] = rounded.replace(/^-/, "").split(".");
+  const trimmedFraction = fraction.replace(/0+$/, "");
+  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (negative ? "−" : "") + groupedInteger + (trimmedFraction ? "." + trimmedFraction : "");
+}
+
+// Format monetary decimal text to two places without converting it to a JS number.
 export function money(amount: string | null, currency: string): string {
   if (amount === null) return "Not available";
-  const negative = amount.startsWith("-");
-  const [integer, fraction = ""] = amount.replace(/^-/, "").split(".");
+  if (!DECIMAL_TEXT.test(amount)) return amount + " " + currency;
+  const rounded = roundToTwoDecimals(amount);
+  const negative = rounded.startsWith("-");
+  const [integer, fraction = ""] = rounded.replace(/^-/, "").split(".");
   return `${negative ? "−" : ""}${integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${fraction.padEnd(2, "0")} ${currency}`;
 }
 

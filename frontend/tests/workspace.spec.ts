@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { money } from "../src/api";
+import { formatDecimal, money } from "../src/api";
 
 const fixture = (name: string) =>
   fileURLToPath(
@@ -57,12 +57,17 @@ async function confirmImport(page: Page) {
     .click();
 }
 
-test("keeps every money digit and distinguishes unknown from zero", () => {
+test("rounds displayed money to two decimal places without losing large integer digits", () => {
   expect(money("99999999999999999999.12345678", "CHF")).toBe(
-    "99,999,999,999,999,999,999.12345678 CHF",
+    "99,999,999,999,999,999,999.12 CHF",
   );
-  expect(money("-0.00", "EUR")).toBe("−0.00 EUR");
+  expect(money("-0.00", "EUR")).toBe("0.00 EUR");
   expect(money("0", "EUR")).toBe("0.00 EUR");
+  expect(money("1.235", "CHF")).toBe("1.24 CHF");
+  expect(money("-1.235", "CHF")).toBe("−1.24 CHF");
+  expect(money("9.999", "CHF")).toBe("10.00 CHF");
+  expect(formatDecimal("1234.5678")).toBe("1,234.57");
+  expect(formatDecimal("10.00")).toBe("10");
   expect(money(null, "EUR")).toBe("Not available");
 });
 
@@ -186,7 +191,7 @@ test("imports, reviews overlaps, preserves duplicate provenance, and confirms a 
     .check();
   await page.getByRole("button", { name: "Save confirmed balance" }).click();
   await expect(page.locator(".balance-value")).toContainText(
-    "99,999,999,999,999,999,999.12345678",
+    "99,999,999,999,999,999,999.12",
   );
   await expect(page.locator(".status-badge")).toHaveText("Confirmed by you");
   await expect(
@@ -205,7 +210,7 @@ test("imports, reviews overlaps, preserves duplicate provenance, and confirms a 
     .click();
   await page.getByLabel("Report as of").fill("2026-10-13");
   await expect(page.locator(".balance-value")).toContainText(
-    "99,999,999,999,999,999,999.12345678",
+    "99,999,999,999,999,999,999.12",
   );
   // Long exact amounts and tables must not overflow the page at mobile sizes.
   expect(
@@ -441,4 +446,49 @@ test("creates an Interactive Brokers account and reviews a dated holdings import
   await expect(page.getByText("SYNTH", { exact: true })).toBeVisible();
   await expect(page.getByText("250.50 EUR", { exact: true })).toBeVisible();
   await expect(page.getByText("Holdings and cash total 1,250.50 EUR; NAV reports 1,250.50 EUR; difference 0.00 EUR.", { exact: true })).toBeVisible();
+});
+
+test("builds a dated multi-currency net-worth report", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await expect(page.getByText("Local API connected")).toBeAttached();
+  await page.getByRole("button", { name: /Net worth/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Net worth" })).toBeVisible();
+  await page.getByLabel("Net worth report as of").fill("2026-01-31");
+  await page.getByLabel("Currency code").fill("CHF");
+  await page.getByRole("button", { name: "Save reporting currency" }).click();
+  const suffix = Date.now().toString();
+  const homeName = "Home " + suffix;
+  const mortgageName = "Mortgage " + suffix;
+  const savingsName = "Euro savings " + suffix;
+
+  async function addItem(kind: string, name: string, currency: string, amount: string) {
+    const itemsPanel = page.getByRole("region", { name: "Assets and liabilities" });
+    await itemsPanel.getByLabel("Type").selectOption(kind);
+    await itemsPanel.getByLabel("Name").fill(name);
+    await itemsPanel.getByLabel("Currency", { exact: true }).fill(currency);
+    await itemsPanel.getByLabel("Value date").fill("2026-01-31");
+    await itemsPanel.getByLabel("Value", { exact: true }).fill(amount);
+    await itemsPanel.getByLabel("Source or note").first().fill("Synthetic dated estimate");
+    await itemsPanel.getByRole("button", { name: "Add dated item" }).click();
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+  }
+
+  await addItem("asset", homeName, "CHF", "100000.00");
+  await addItem("liability", mortgageName, "CHF", "50000.00");
+  await addItem("asset", savingsName, "EUR", "1000.00");
+  await page.getByLabel("Base currency").fill("EUR");
+  await page.getByLabel("Quote currency").fill("CHF");
+  await page.getByLabel("Rate date").fill("2026-01-31");
+  await page.getByLabel("Rate", { exact: true }).fill("0.95");
+  await page.getByLabel("Source", { exact: true }).fill("Synthetic rate source");
+  await page.getByRole("button", { name: "Save FX rate" }).click();
+
+  const euroSavingsRow = page.getByRole("row").filter({ hasText: savingsName });
+  await expect(euroSavingsRow).toContainText("1,000.00 EUR");
+  await expect(euroSavingsRow).toContainText("950.00 CHF");
+  await expect(euroSavingsRow).toContainText("Rate 0.95 from 31 Jan 2026 · Synthetic rate source");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
 });

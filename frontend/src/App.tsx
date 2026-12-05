@@ -8,6 +8,7 @@ import { AccountForm, BalanceForm, ManualMovementForm } from "./AccountForms";
 import { Activity, BalanceHistory, ImportHistory } from "./AccountRecords";
 import { Notice } from "./Notice";
 import ReconciliationPanel from "./ReconciliationPanel";
+import NetWorthDashboard from "./NetWorthDashboard";
 
 function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -299,6 +300,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [creating, setCreating] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [showNetWorth, setShowNetWorth] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -339,6 +341,14 @@ export default function App() {
             matapan<span className="brand-caption">Know where you stand.</span>
           </span>
         </a>
+        <nav aria-label="Reports" className="report-nav">
+          <button className={"account-button" + (showNetWorth ? " selected" : "")}
+            disabled={locked || creating} aria-current={showNetWorth ? "page" : undefined}
+            onClick={() => { setShowNetWorth(true); setCreating(false); }}>
+            <span className="account-avatar" aria-hidden="true">NW</span>
+            <span className="account-label"><strong>Net worth</strong><span>Consolidated report</span></span>
+          </button>
+        </nav>
         <div className="sidebar-section-heading">
           <span className="eyebrow">ACCOUNTS</span>
           <span className="account-count">{accounts.length}</span>
@@ -350,7 +360,7 @@ export default function App() {
               className={`account-button ${selected === item.id ? "selected" : ""}`}
               disabled={locked || creating}
               aria-current={selected === item.id ? "page" : undefined}
-              onClick={() => setSelected(item.id)}
+              onClick={() => { setSelected(item.id); setShowNetWorth(false); }}
             >
               <span className="account-avatar" aria-hidden="true">
                 {(item.institution || item.name).slice(0, 1)}
@@ -434,10 +444,13 @@ export default function App() {
               onCreated={(created) => {
                 setAccounts((previous) => [...previous, created]);
                 setSelected(created.id);
+                setShowNetWorth(false);
                 setCreating(false);
               }}
             />
           </>
+        ) : showNetWorth ? (
+          <NetWorthDashboard />
         ) : account ? (
           <Workspace key={account.id} account={account} onLock={setLocked} />
         ) : (

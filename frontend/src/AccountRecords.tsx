@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, calendarDate, errorMessage, money } from "./api";
+import { api, calendarDate, errorMessage, formatDecimal, money } from "./api";
 import type { Account, AccountReport, Balance, ImportHistoryBatch, Transaction } from "./api";
 import { Notice } from "./Notice";
 
@@ -332,11 +332,11 @@ export function ImportHistory({ account, revision }: { account: Account; revisio
         {batch.warnings.map((warning) => <p className="muted" key={warning}>{warning}</p>)}
         {batch.rows.map((row) => batch.parser_id === "ibkr_activity_statement" ? <div key={row.id} className="evidence-details">
           <strong>Row {row.row_number}: {row.record_type} · {row.description || "Source observation"}</strong>
-          <span>{row.amount === null ? "No amount" : money(row.amount, row.currency_code || "")} · {row.decision ?? row.classification}{row.quantity ? ` · Qty ${row.quantity}` : ""}</span>
+          <span>{row.amount === null ? "No amount" : money(row.amount, row.currency_code || "")} · {row.decision ?? row.classification}{row.quantity ? ` · Qty ${formatDecimal(row.quantity)}` : ""}</span>
           {row.decision_history?.map((item) => <p key={item.id}>{item.decision}: {item.reason} · {new Date(item.created_at).toLocaleString()}</p>)}
         </div> : <div key={row.id} className="evidence-details">
           <strong>Row {row.row_number}: {row.description || "No description"}</strong>
-          <span>{row.amount ?? "Invalid amount"} · {row.decision ?? row.classification}</span>
+          <span>{row.amount === null ? "Invalid amount" : formatDecimal(row.amount)} · {row.decision ?? row.classification}</span>
           {batch.status === "committed" && row.classification !== "invalid" && row.classification !== "excluded" && <>
             <button onClick={() => void revise(row.id, "keep_separate")}>Keep as separate movement</button>
             <button onClick={() => void revise(row.id, "skip")}>Skip this row</button>

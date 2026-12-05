@@ -1386,3 +1386,29 @@ th,
 .coverage-diagnostics { display: grid; gap: 10px; padding-left: 20px; }
 .coverage-diagnostics li strong, .coverage-diagnostics li span { display: block; }
 .coverage-diagnostics li span { color: var(--muted, #626c65); margin-top: 3px; }
+.report-nav { margin-bottom: 24px; }
+.net-worth-page > .panel { margin-bottom: 22px; }
+.net-worth-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.net-worth-totals > div { display: grid; gap: 8px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fafbf7; }
+.net-worth-totals span { color: var(--muted); font-size: 12px; }
+.net-worth-totals strong { font-size: 22px; overflow-wrap: anywhere; }
+.net-worth-totals .net-worth-primary { background: #eaf0e4; border-color: #d9e3d1; }
+.comparison-form { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; margin-top: 18px; }
+.comparison-form label { min-width: 180px; }
+.comparison-form p { margin: 0 0 8px; }
+.net-worth-issues { display: grid; gap: 12px; padding-left: 20px; }
+.net-worth-issues li strong, .net-worth-issues li span { display: block; }
+.net-worth-issues li span { color: var(--muted); margin-top: 4px; }
+.issue-blocker strong { color: #8b3527; }
+.issue-warning strong { color: #7c5b1b; }
+.fx-resolution, .item-value-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 15px 0; border-top: 1px solid var(--line); }
+.fx-resolution > strong, .item-value-form > strong { grid-column: 1 / -1; }
+.tracked-items-list { margin-top: 20px; }
+.tracked-items-list > details { border-top: 1px solid var(--line); padding: 12px 0; }
+.tracked-items-list summary { cursor: pointer; }
+.net-worth-page table { min-width: 850px; }
+@media (max-width: 760px) {
+  .net-worth-totals { grid-template-columns: 1fr; }
+  .fx-resolution, .item-value-form { grid-template-columns: 1fr; }
+  .fx-resolution > strong, .item-value-form > strong { grid-column: 1; }
+}
