@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   api,
@@ -13,6 +13,7 @@ import { Notice } from "./Notice";
 
 export default function NetWorthDashboard() {
   const [reportingCurrency, setReportingCurrency] = useState("");
+  const [cachedFxCurrency, setCachedFxCurrency] = useState<string | null>(null);
   const [reportingCurrencyDraft, setReportingCurrencyDraft] = useState("");
   const [quoteCurrency, setQuoteCurrency] = useState("");
   const [asOf, setAsOf] = useState(today);
@@ -25,6 +26,10 @@ export default function NetWorthDashboard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [ecbSyncing, setEcbSyncing] = useState(false);
+  const backfillInFlight = useRef<{
+    currency: string;
+    promise: ReturnType<typeof api.backfillEcbFxRates>;
+  } | null>(null);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -34,11 +39,40 @@ export default function NetWorthDashboard() {
     Promise.all([api.reportingCurrency(), api.trackedItems(), api.fxRates()])
       .then(([settings, savedItems, savedRates]) => {
         if (!active) return;
-        setReportingCurrency(settings.reporting_currency || "");
+        const selectedCurrency = settings.reporting_currency || "";
+        setReportingCurrency(selectedCurrency);
+        setCachedFxCurrency(settings.fx_rates_cached_for_reporting_currency);
         setReportingCurrencyDraft(settings.reporting_currency || "");
         setQuoteCurrency(settings.reporting_currency || "");
         setItems(savedItems);
         setRates(savedRates);
+        if (selectedCurrency && settings.fx_rates_cached_for_reporting_currency !== selectedCurrency) {
+          let task = backfillInFlight.current;
+          if (!task || task.currency !== selectedCurrency) {
+            task = { currency: selectedCurrency, promise: api.backfillEcbFxRates() };
+            backfillInFlight.current = task;
+          }
+          setMessage(`Downloading historical ECB rates for ${selectedCurrency}. This first sync can take a while.`);
+          setEcbSyncing(true);
+          task.promise
+            .then((result) => {
+              if (!active) return;
+              setCachedFxCurrency(result.reporting_currency);
+              setMessage(
+                result.already_cached
+                  ? `Historical ECB rates for ${result.reporting_currency} are already cached.`
+                  : `Historical ECB rates are ready for ${result.reporting_currency}. ${result.observations_added} observations added; ${result.observations_unchanged} reused from the database.`,
+              );
+              setRevision((value) => value + 1);
+            })
+            .catch((failure) => {
+              if (active) setError("Historical ECB rate download failed: " + errorMessage(failure));
+            })
+            .finally(() => {
+              if (backfillInFlight.current === task) backfillInFlight.current = null;
+              if (active) setEcbSyncing(false);
+            });
+        }
       })
       .catch((failure) => {
         if (active) setError(errorMessage(failure));
@@ -58,7 +92,7 @@ export default function NetWorthDashboard() {
   }, [asOf, compareTo, revision]);
 
   useEffect(() => {
-    if (!reportingCurrency) return;
+    if (!reportingCurrency || cachedFxCurrency !== reportingCurrency) return;
     let active = true;
     setEcbSyncing(true);
     api.syncEcbFxRates(asOf)
@@ -78,7 +112,7 @@ export default function NetWorthDashboard() {
       })
       .finally(() => { if (active) setEcbSyncing(false); });
     return () => { active = false; };
-  }, [asOf, reportingCurrency]);
+  }, [asOf, reportingCurrency, cachedFxCurrency]);
 
   function changed() {
     setError("");
@@ -95,7 +129,9 @@ export default function NetWorthDashboard() {
       setReportingCurrency(value);
       setReportingCurrencyDraft(value);
       setQuoteCurrency(value);
-      setMessage("Reporting currency set to " + value + ".");
+      setMessage(value !== reportingCurrency
+        ? `Reporting currency set to ${value}. Historical ECB rates will now download and may take a while.`
+        : "Reporting currency saved.");
       changed();
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
@@ -253,7 +289,7 @@ export default function NetWorthDashboard() {
           <div><span className="eyebrow">REPORT SETTINGS</span><h2 id="reporting-currency-title">Reporting currency</h2></div>
           {reportingCurrency && <span className="tag">Current: {reportingCurrency}</span>}
         </div>
-        <p className="muted compact">Currency conversion uses dated rates you enter below. Same-currency amounts use an exact rate of 1.</p>
+        <p className="muted compact">This basic currency is saved in settings. Transactions use the rate on their posting date; balances and holdings use the rate on their observation date. The first time you select a currency, Matapan downloads the ECB daily history and caches it locally. Same-currency amounts use an exact rate of 1.</p>
         <form onSubmit={saveReportingCurrency} className="form-grid">
           <label>Currency code
             <input name="reporting-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}"

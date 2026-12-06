@@ -199,6 +199,12 @@ class BalanceRead(BaseModel):
     recorded_at: datetime
     effective_at: datetime | None
     effective_offset: str | None
+    reporting_currency: str | None = None
+    reporting_amount: Decimal | None = None
+    fx_rate: Decimal | None = None
+    fx_rate_as_of_date: date | None = None
+    fx_source: str | None = None
+    fx_status: str = "missing_fx"
 
 
 class StatementTimezone(RequestModel):
@@ -220,6 +226,7 @@ class MatapanTimezoneUpdate(RequestModel):
 
 class ReportingCurrencyRead(BaseModel):
     reporting_currency: str | None
+    fx_rates_cached_for_reporting_currency: str | None = None
 
 
 class ReportingCurrencyUpdate(RequestModel):
@@ -339,6 +346,12 @@ class AccountReport(BaseModel):
     carried_forward: bool
     issues: list[str]
     resolution: dict | None = None
+    reporting_currency: str | None = None
+    reporting_amount: Decimal | None = None
+    fx_rate: Decimal | None = None
+    fx_rate_as_of_date: date | None = None
+    fx_source: str | None = None
+    fx_status: str = "missing_fx"
 
 
 class HealthRead(BaseModel):
@@ -392,6 +405,12 @@ class TransactionRead(BaseModel):
     import_row_ids: list[UUID] = Field(default_factory=list)
     source: Literal["import", "manual"] = "import"
     manual_reason: str | None = None
+    reporting_currency: str | None = None
+    reporting_amount: Decimal | None = None
+    fx_rate: Decimal | None = None
+    fx_rate_as_of_date: date | None = None
+    fx_source: str | None = None
+    fx_status: str = "missing_fx"
 
 
 SESSION_COOKIE = "matapan_import_session"
@@ -422,6 +441,66 @@ def get_account(session: Session, account_id: UUID) -> Account:
     if account is None:
         raise HTTPException(status_code=404, detail="Account not found")
     return account
+
+
+def _add_transaction_conversion(
+    session: Session, result: TransactionRead, reporting_currency: str | None = None
+) -> TransactionRead:
+    if reporting_currency is None:
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        reporting_currency = setting.value if setting else None
+    converted = net_worth_service.transaction_conversion(
+        session,
+        result.amount,
+        result.currency_code,
+        reporting_currency,
+        result.posted_at.date(),
+    )
+    for field, value in converted.items():
+        setattr(result, field, value)
+    return result
+
+
+def _conversion_for_value(
+    session: Session, amount: Decimal | str | None, currency: str, as_of: date
+) -> dict:
+    setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+    reporting_currency = setting.value if setting else None
+    if amount is None:
+        return {
+            "reporting_currency": reporting_currency,
+            "reporting_amount": None,
+            "fx_rate": None,
+            "fx_rate_as_of_date": None,
+            "fx_source": None,
+            "fx_status": "missing_value",
+        }
+    return net_worth_service.transaction_conversion(
+        session, Decimal(amount), currency, reporting_currency, as_of
+    )
+
+
+def _add_account_report_conversion(session: Session, report: dict) -> dict:
+    if report.get("amount") is None or report.get("balance_as_of_date") is None:
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        report.update(
+            reporting_currency=setting.value if setting else None,
+            reporting_amount=None,
+            fx_rate=None,
+            fx_rate_as_of_date=None,
+            fx_source=None,
+            fx_status="missing_value",
+        )
+        return report
+    report.update(
+        _conversion_for_value(
+            session,
+            report["amount"],
+            report["currency_code"],
+            report["balance_as_of_date"],
+        )
+    )
+    return report
 
 
 def create_app(url: str | None = None) -> FastAPI:
@@ -551,7 +630,12 @@ def create_app(url: str | None = None) -> FastAPI:
         reconciliation.sync_periods(session, account)
         session.commit()
         session.refresh(observation)
-        return observation
+        result = BalanceRead.model_validate(observation)
+        for field, value in _conversion_for_value(
+            session, observation.amount, observation.currency_code, observation.as_of_date
+        ).items():
+            setattr(result, field, value)
+        return result
 
     @application.post("/api/v1/accounts/{account_id}/transactions/manual", tags=["Transactions"])
     def create_manual_movement(
@@ -583,7 +667,7 @@ def create_app(url: str | None = None) -> FastAPI:
         result = TransactionRead.model_validate(transaction)
         result.source = "manual"
         result.manual_reason = payload.reason
-        return result
+        return _add_transaction_conversion(session, result)
 
     @application.put(
         "/api/v1/accounts/{account_id}/statement-timezone",
@@ -630,7 +714,18 @@ def create_app(url: str | None = None) -> FastAPI:
     )
     def read_reporting_currency(session: DatabaseSession):
         setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
-        return {"reporting_currency": setting.value if setting else None}
+        cached = (
+            session.get(
+                AppSetting,
+                ecb_fx_service.cache_currency_setting_key(setting.value),
+            )
+            if setting
+            else None
+        )
+        return {
+            "reporting_currency": setting.value if setting else None,
+            "fx_rates_cached_for_reporting_currency": cached.value if cached else None,
+        }
 
     @application.put(
         "/api/v1/settings/reporting-currency",
@@ -650,7 +745,14 @@ def create_app(url: str | None = None) -> FastAPI:
         else:
             setting.value = payload.reporting_currency
         session.commit()
-        return {"reporting_currency": setting.value}
+        cached = session.get(
+            AppSetting,
+            ecb_fx_service.cache_currency_setting_key(setting.value),
+        )
+        return {
+            "reporting_currency": setting.value,
+            "fx_rates_cached_for_reporting_currency": cached.value if cached else None,
+        }
 
     @application.get("/api/v1/net-worth", tags=["Reports"])
     def read_net_worth(
@@ -758,6 +860,16 @@ def create_app(url: str | None = None) -> FastAPI:
         except ecb_fx_service.ECBFXProviderError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
+    @application.post("/api/v1/fx-rates/ecb/backfill", tags=["FX"])
+    def backfill_ecb_fx_rates(session: DatabaseSession):
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        if setting is None:
+            raise HTTPException(status_code=409, detail="Choose a reporting currency first")
+        try:
+            return ecb_fx_service.sync_historical_reference_rates(session, setting.value)
+        except ecb_fx_service.ECBFXProviderError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
     @application.post(
         "/api/v1/fx-rates",
         status_code=status.HTTP_201_CREATED,
@@ -826,7 +938,7 @@ def create_app(url: str | None = None) -> FastAPI:
         account_id: UUID, session: DatabaseSession, limit: PageLimit = 100, offset: PageOffset = 0
     ):
         get_account(session, account_id)
-        return session.scalars(
+        balances = session.scalars(
             select(AccountBalance)
             .where(AccountBalance.account_id == str(account_id))
             .order_by(
@@ -835,6 +947,15 @@ def create_app(url: str | None = None) -> FastAPI:
             .limit(limit)
             .offset(offset)
         ).all()
+        result = []
+        for balance in balances:
+            item = BalanceRead.model_validate(balance)
+            for field, value in _conversion_for_value(
+                session, balance.amount, balance.currency_code, balance.as_of_date
+            ).items():
+                setattr(item, field, value)
+            result.append(item)
+        return result
 
     @application.post(
         "/api/v1/accounts/{account_id}/balance-resolution",
@@ -879,18 +1000,45 @@ def create_app(url: str | None = None) -> FastAPI:
             )
         )
         session.commit()
-        return account_report(session, account, selected.as_of_date)
+        return _add_account_report_conversion(
+            session, account_report(session, account, selected.as_of_date)
+        )
 
     @application.get(
         "/api/v1/accounts/{account_id}/report", response_model=AccountReport, tags=["Reports"]
     )
     def read_report(account_id: UUID, as_of: CalendarDate, session: DatabaseSession):
-        return account_report(session, get_account(session, account_id), as_of)
+        return _add_account_report_conversion(
+            session, account_report(session, get_account(session, account_id), as_of)
+        )
 
     @application.get("/api/v1/accounts/{account_id}/brokerage-report", tags=["Reports"])
     def read_brokerage_report(account_id: UUID, as_of: CalendarDate, session: DatabaseSession):
         account = get_account(session, account_id)
-        return brokerage_reports.brokerage_report(session, account, as_of)
+        report = brokerage_reports.brokerage_report(session, account, as_of)
+        for collection, amount_field in (
+            (report["positions"], "market_value"),
+            (report["cash_balances"], "amount"),
+        ):
+            for item in collection:
+                item.update(
+                    _conversion_for_value(
+                        session,
+                        item[amount_field],
+                        item["currency_code"],
+                        item["as_of_date"],
+                    )
+                )
+        if report["aggregate"]:
+            report["aggregate"].update(
+                _conversion_for_value(
+                    session,
+                    report["aggregate"]["amount"],
+                    report["aggregate"]["currency_code"],
+                    report["aggregate"]["as_of_date"],
+                )
+            )
+        return report
 
     @application.post("/api/v1/imports/preview", tags=["Imports"])
     def preview_import(
@@ -945,6 +1093,7 @@ def create_app(url: str | None = None) -> FastAPI:
                             "decision": row.decision,
                             "transaction_id": None,
                             "record_type": row.record_type,
+                            "cash_measure": row.cash_measure,
                             "currency_code": row.currency_code,
                             "quantity": format(row.quantity, "f")
                             if row.quantity is not None
@@ -1243,6 +1392,8 @@ def create_app(url: str | None = None) -> FastAPI:
             .offset(offset)
         ).all()
         provenance = {}
+        setting = session.get(AppSetting, net_worth_service.REPORTING_CURRENCY_SETTING)
+        reporting_currency = setting.value if setting else None
         if transactions:
             for row_id, transaction_id in session.execute(
                 select(ImportRow.id, ImportRow.transaction_id).where(
@@ -1259,6 +1410,7 @@ def create_app(url: str | None = None) -> FastAPI:
             if manual_source:
                 item.source = "manual"
                 item.manual_reason = manual_source.reason
+            item = _add_transaction_conversion(session, item, reporting_currency)
             result.append(item)
         return result
 

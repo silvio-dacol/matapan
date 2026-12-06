@@ -19,6 +19,8 @@ def statement_csv(
     position_currency="EUR",
     cash_currency="EUR",
     nav_currency="EUR",
+    cash_report_layout="per_currency",
+    settled_cash=None,
 ) -> bytes:
     output = io.StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
@@ -56,8 +58,52 @@ def statement_csv(
             "123456",
         ]
     )
-    writer.writerow(["Cash Report", "Header", "Currency Summary", "Currency", "Ending Cash"])
-    writer.writerow(["Cash Report", "Data", "Total", cash_currency, cash])
+    if cash_report_layout == "summary":
+        writer.writerow(
+            [
+                "Cash Report",
+                "Header",
+                "Currency Summary",
+                "Currency",
+                "Total",
+                "Securities",
+                "Futures",
+                "Month to Date",
+                "Year to Date",
+            ]
+        )
+        if cash:
+            writer.writerow(
+                [
+                    "Cash Report",
+                    "Data",
+                    "Ending Cash",
+                    "Base Currency Summary",
+                    cash,
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            )
+        if settled_cash is not None:
+            writer.writerow(
+                [
+                    "Cash Report",
+                    "Data",
+                    "Ending Settled Cash",
+                    "Base Currency Summary",
+                    settled_cash,
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            )
+    else:
+        writer.writerow(["Cash Report", "Header", "Currency Summary", "Currency", "Ending Cash"])
+        if cash:
+            writer.writerow(["Cash Report", "Data", "Total", cash_currency, cash])
     writer.writerow(["Net Asset Value", "Header", "Asset Class", "Currency", "Current Total"])
     writer.writerow(["Net Asset Value", "Data", "Total", nav_currency, nav])
     return output.getvalue().encode("utf-8-sig")
@@ -97,6 +143,44 @@ def test_parser_reads_dated_holdings_cash_and_nonadditive_nav():
     assert position.market_value == Decimal("1000.00")
     assert statement.cash_balances[0].amount == Decimal("250.50")
     assert statement.aggregate.amount == Decimal("1250.50")
+
+
+def test_parser_uses_ending_cash_and_ignores_duplicate_settled_cash():
+    statement = parse_statement(
+        statement_csv(cash_report_layout="summary", settled_cash="249.75")
+    )
+    assert len(statement.cash_balances) == 1
+    assert statement.cash_balances[0].currency_code == "EUR"
+    assert statement.cash_balances[0].amount == Decimal("250.50")
+
+
+def test_summary_settled_cash_is_not_imported_twice(client):
+    target = account(client)
+    source = statement_csv(cash_report_layout="summary", settled_cash="249.75")
+    plan = preview(client, target, source)
+    assert plan["counts"] == {"new": 3}
+    assert sum(row["record_type"] == "cash" for row in plan["rows"]) == 1
+
+    committed = client.post(f"/api/v1/imports/{plan['id']}/commit", json={"decisions": []})
+    assert committed.status_code == 200, committed.text
+    report = client.get(
+        f"/api/v1/accounts/{target['id']}/brokerage-report", params={"as_of": "2025-10-31"}
+    ).json()
+    assert report["cash_balances"][0]["amount"] == "250.50"
+    assert "settled_cash_balances" not in report
+    assert report["reconciliation"]["component_total"] == "1250.50"
+    assert report["reconciliation"]["status"] == "matched"
+
+    changed = preview(
+        client,
+        target,
+        statement_csv(
+            period_start="September 1, 2025",
+            cash_report_layout="summary",
+            settled_cash="248.75",
+        ),
+    )
+    assert changed["counts"] == {"duplicate": 3}
 
 
 def test_position_only_statement_can_be_previewed_with_missing_cash_warning(client):

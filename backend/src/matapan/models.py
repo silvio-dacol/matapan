@@ -299,6 +299,7 @@ class BrokerageImportRow(Base):
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
     isin: Mapped[str | None] = mapped_column(String(20), nullable=True)
     conid: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    cash_measure: Mapped[str | None] = mapped_column(String(30), nullable=True)
     quantity: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
     amount: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
     market_value: Mapped[Decimal | None] = mapped_column(ExactDecimal(), nullable=True)
@@ -343,6 +344,29 @@ class BrokerageCashSnapshot(Base):
     __table_args__ = (
         Index(
             "ix_brokerage_cash_account_currency_date", "account_id", "currency_code", "as_of_date"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    source_row_id: Mapped[str] = mapped_column(
+        ForeignKey("brokerage_import_rows.id", ondelete="RESTRICT"), unique=True
+    )
+    currency_code: Mapped[str] = mapped_column(String(3))
+    as_of_date: Mapped[date] = mapped_column(Date())
+    amount: Mapped[Decimal] = mapped_column(ExactDecimal())
+
+
+class BrokerageSettledCashSnapshot(Base):
+    """Legacy settled-cash rows retained for migration and existing database history."""
+
+    __tablename__ = "brokerage_settled_cash_snapshots"
+    __table_args__ = (
+        Index(
+            "ix_brokerage_settled_cash_account_currency_date",
+            "account_id",
+            "currency_code",
+            "as_of_date",
         ),
     )
 

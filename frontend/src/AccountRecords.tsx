@@ -116,6 +116,18 @@ export function Activity({
                     className={`numeric amount ${row.amount.startsWith("-") ? "" : "positive"}`}
                   >
                     {money(row.amount, row.currency_code)}
+                    {row.reporting_amount !== null && row.reporting_currency && (
+                      <span className="cell-subtitle" title={row.fx_source || ""}>
+                        {money(row.reporting_amount, row.reporting_currency)} on transaction date
+                        {row.fx_rate_as_of_date && row.fx_status !== "same_currency"
+                          ? ` · rate ${calendarDate(row.fx_rate_as_of_date)}`
+                          : ""}
+                        {row.fx_status === "stale_fx" ? " · rate is older than 7 days" : ""}
+                      </span>
+                    )}
+                    {row.reporting_amount === null && row.reporting_currency && row.currency_code !== row.reporting_currency && (
+                      <span className="cell-subtitle">Historical reporting-currency rate unavailable</span>
+                    )}
                   </td>
                   <td>
                     <details>
@@ -244,6 +256,14 @@ export function BalanceHistory({
                 <strong className="amount">
                   {money(balance.amount, balance.currency_code)}
                 </strong>
+                {balance.reporting_amount !== null && balance.reporting_currency && (
+                  <span className="cell-subtitle" title={balance.fx_source || ""}>
+                    {money(balance.reporting_amount, balance.reporting_currency)} at observation date
+                    {balance.fx_rate_as_of_date && balance.fx_status !== "same_currency"
+                      ? ` · rate ${calendarDate(balance.fx_rate_as_of_date)}`
+                      : ""}
+                  </span>
+                )}
                 <span className="cell-subtitle">
                   {calendarDate(balance.as_of_date)} ·{" "}
                   {balance.status === "user_confirmed"

@@ -14,6 +14,7 @@ from matapan.models import (
     BrokerageCashSnapshot,
     BrokerageImportDecisionAudit,
     BrokerageImportRow,
+    BrokerageSettledCashSnapshot,
     ImportBatch,
     PortfolioAggregateSnapshot,
     PositionSnapshot,
@@ -67,14 +68,19 @@ def _matches(session: Session, batch: ImportBatch, row: BrokerageImportRow):
             and item.market_value == row.market_value
         ]
     elif row.record_type == "cash":
+        snapshot_model = (
+            BrokerageSettledCashSnapshot
+            if row.cash_measure == "ending_settled_cash"
+            else BrokerageCashSnapshot
+        )
         snapshots = session.scalars(
-            select(BrokerageCashSnapshot)
+            select(snapshot_model)
             .where(
-                BrokerageCashSnapshot.account_id == batch.account_id,
-                BrokerageCashSnapshot.as_of_date == snapshot_date,
-                BrokerageCashSnapshot.currency_code == row.currency_code,
+                snapshot_model.account_id == batch.account_id,
+                snapshot_model.as_of_date == snapshot_date,
+                snapshot_model.currency_code == row.currency_code,
             )
-            .order_by(BrokerageCashSnapshot.id)
+            .order_by(snapshot_model.id)
         ).all()
         equivalent = [item for item in snapshots if item.amount == row.amount]
     else:
@@ -110,10 +116,10 @@ def _same_source_value(left: BrokerageImportRow, right: BrokerageImportRow) -> b
 
 def _reclassify_rows(session: Session, batch: ImportBatch, rows: list[BrokerageImportRow]) -> bool:
     changed = False
-    earlier: dict[tuple[str, str | None], BrokerageImportRow] = {}
+    earlier: dict[tuple[str, str | None, str | None], BrokerageImportRow] = {}
     for row in rows:
         classification, duplicate_of = _matches(session, batch, row)
-        key = (row.record_type, row.identity_key)
+        key = (row.record_type, row.identity_key, row.cash_measure)
         parent = earlier.get(key)
         if parent is not None:
             if _same_source_value(row, parent):
@@ -139,6 +145,7 @@ def _row_view(row: BrokerageImportRow) -> dict:
         "id": row.id,
         "row_number": row.row_number,
         "record_type": row.record_type,
+        "cash_measure": row.cash_measure,
         "classification": row.classification,
         "decision": row.decision,
         "currency_code": row.currency_code,
@@ -185,6 +192,7 @@ def _make_row(
     description: str | None = None,
     isin: str | None = None,
     conid: str | None = None,
+    cash_measure: str | None = None,
     quantity: Decimal | None = None,
     amount: Decimal | None = None,
     market_value: Decimal | None = None,
@@ -203,6 +211,7 @@ def _make_row(
         description=description,
         isin=isin,
         conid=conid,
+        cash_measure=cash_measure,
         quantity=quantity,
         amount=amount,
         market_value=market_value,
@@ -544,8 +553,13 @@ def _commit_preview(
                 )
             )
         elif row.record_type == "cash":
+            snapshot_model = (
+                BrokerageSettledCashSnapshot
+                if row.cash_measure == "ending_settled_cash"
+                else BrokerageCashSnapshot
+            )
             session.add(
-                BrokerageCashSnapshot(
+                snapshot_model(
                     account_id=batch.account_id,
                     source_row_id=row.id,
                     currency_code=row.currency_code,

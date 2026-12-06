@@ -499,8 +499,9 @@ def _component(
                 rate_source="same currency",
             )
         else:
+            valuation_date = observation_date or as_of
             selected_rate, candidates, conflict, resolution_base, resolution_quote = _select_rate(
-                session, currency, reporting_currency, as_of
+                session, currency, reporting_currency, valuation_date
             )
             component["fx_candidates"] = candidates if conflict else []
             if conflict:
@@ -527,7 +528,7 @@ def _component(
                     )
             else:
                 rate = selected_rate.rate
-                rate_age = (as_of - selected_rate.as_of_date).days
+                rate_age = (valuation_date - selected_rate.as_of_date).days
                 component.update(
                     rate=format(rate, "f"),
                     rate_as_of_date=selected_rate.as_of_date,
@@ -555,6 +556,57 @@ def _component(
                 )
                 component["signed_converted_amount"] = _reporting_text(converted * sign)
     return component, issues
+
+
+def transaction_conversion(
+    session: Session,
+    amount: Decimal,
+    currency: str,
+    reporting_currency: str | None,
+    posted_on: date,
+) -> dict:
+    """Convert a movement using the latest available rate on its posting date."""
+    result = {
+        "reporting_currency": reporting_currency,
+        "reporting_amount": None,
+        "fx_rate": None,
+        "fx_rate_as_of_date": None,
+        "fx_source": None,
+        "fx_status": "reporting_currency_required",
+    }
+    if reporting_currency is None:
+        return result
+    if currency == reporting_currency:
+        result.update(
+            reporting_amount=_reporting_text(amount),
+            fx_rate="1",
+            fx_rate_as_of_date=posted_on,
+            fx_source="same currency",
+            fx_status="same_currency",
+        )
+        return result
+
+    rate, _, conflict, _, _ = _select_rate(session, currency, reporting_currency, posted_on)
+    if conflict:
+        result["fx_status"] = "fx_conflict"
+    elif rate is None:
+        result["fx_status"] = "missing_fx"
+    else:
+        with localcontext() as context:
+            context.prec = 64
+            converted = _round_reporting(amount * rate.rate)
+        result.update(
+            reporting_amount=_reporting_text(converted),
+            fx_rate=format(rate.rate, "f"),
+            fx_rate_as_of_date=rate.as_of_date,
+            fx_source=rate.source,
+            fx_status=(
+                "stale_fx"
+                if (posted_on - rate.as_of_date).days > RATE_MAX_AGE_DAYS
+                else "available"
+            ),
+        )
+    return result
 
 
 def _build_report(session: Session, as_of: date, reporting_currency: str) -> dict:

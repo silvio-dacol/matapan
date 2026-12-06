@@ -27,6 +27,12 @@ export interface Balance {
   recorded_at: string;
   effective_at: string | null;
   effective_offset: string | null;
+  reporting_currency: string | null;
+  reporting_amount: string | null;
+  fx_rate: string | null;
+  fx_rate_as_of_date: string | null;
+  fx_source: string | null;
+  fx_status: string;
 }
 
 export interface ImportHistoryBatch {
@@ -43,6 +49,7 @@ export interface ImportHistoryBatch {
     description: string; amount: string | null; posted_at: string | null;
     corrected_posted_at: string | null; corrected_offset: string | null;
     record_type?: "position" | "cash" | "aggregate";
+    cash_measure?: string | null;
     currency_code?: string | null; quantity?: string | null; market_value?: string | null;
     decision_history?: { id: string; previous_decision: string | null; decision: string;
       reason: string; created_at: string }[];
@@ -66,6 +73,12 @@ export interface AccountReport {
   carried_forward: boolean;
   issues: string[];
   resolution: { id: string; selected_balance_id: string; reason: string } | null;
+  reporting_currency: string | null;
+  reporting_amount: string | null;
+  fx_rate: string | null;
+  fx_rate_as_of_date: string | null;
+  fx_source: string | null;
+  fx_status: string;
 }
 
 export interface Transaction {
@@ -84,6 +97,12 @@ export interface Transaction {
   import_row_ids: string[];
   source: "import" | "manual";
   manual_reason: string | null;
+  reporting_currency: string | null;
+  reporting_amount: string | null;
+  fx_rate: string | null;
+  fx_rate_as_of_date: string | null;
+  fx_source: string | null;
+  fx_status: "available" | "same_currency" | "stale_fx" | "missing_fx" | "fx_conflict" | "reporting_currency_required";
 }
 
 export type Classification =
@@ -151,6 +170,7 @@ export interface BrokeragePreviewRow {
   id: string;
   row_number: number;
   record_type: "position" | "cash" | "aggregate";
+  cash_measure: string | null;
   classification: "new" | "duplicate" | "conflict" | "invalid";
   decision: "import_new" | "link_duplicate" | "skip" | null;
   currency_code: string | null;
@@ -197,6 +217,12 @@ export interface BrokerageReport {
     carried_forward: boolean;
     conflict: boolean;
     source_row_ids: string[];
+    reporting_currency: string | null;
+    reporting_amount: string | null;
+    fx_rate: string | null;
+    fx_rate_as_of_date: string | null;
+    fx_source: string | null;
+    fx_status: string;
   }[];
   cash_balances: {
     currency_code: string;
@@ -205,6 +231,12 @@ export interface BrokerageReport {
     carried_forward: boolean;
     conflict: boolean;
     source_row_ids: string[];
+    reporting_currency: string | null;
+    reporting_amount: string | null;
+    fx_rate: string | null;
+    fx_rate_as_of_date: string | null;
+    fx_source: string | null;
+    fx_status: string;
   }[];
   aggregate: {
     amount: string | null;
@@ -213,6 +245,12 @@ export interface BrokerageReport {
     carried_forward: boolean;
     conflict: boolean;
     source_row_ids: string[];
+    reporting_currency: string | null;
+    reporting_amount: string | null;
+    fx_rate: string | null;
+    fx_rate_as_of_date: string | null;
+    fx_source: string | null;
+    fx_status: string;
   } | null;
   reconciliation: {
     status: "unavailable" | "matched" | "difference";
@@ -491,9 +529,9 @@ export const api = {
       ...json({ default_statement_timezone: zone }), method: "PUT",
     }),
   reportingCurrency: () =>
-    request<{ reporting_currency: string | null }>("/api/v1/settings/reporting-currency"),
+    request<{ reporting_currency: string | null; fx_rates_cached_for_reporting_currency: string | null }>("/api/v1/settings/reporting-currency"),
   setReportingCurrency: (reporting_currency: string) =>
-    request<{ reporting_currency: string }>("/api/v1/settings/reporting-currency", {
+    request<{ reporting_currency: string; fx_rates_cached_for_reporting_currency: string | null }>("/api/v1/settings/reporting-currency", {
       ...json({ reporting_currency }), method: "PUT",
     }),
   netWorth: (asOf: string, compareTo?: string) =>
@@ -521,6 +559,10 @@ export const api = {
       source: string; start_date: string; end_date: string;
       observations_added: number; observations_unchanged: number; currencies: string[];
     }>("/api/v1/fx-rates/ecb/sync?as_of=" + encodeURIComponent(asOf), { method: "POST" }),
+  backfillEcbFxRates: () => request<{
+    reporting_currency: string; already_cached: boolean; observations_added: number;
+    observations_unchanged: number; currencies: string[]; start_date: string; end_date: string;
+  }>("/api/v1/fx-rates/ecb/backfill", { method: "POST" }),
   resolveFxRate: (body: {
     base_currency: string; quote_currency: string; as_of_date: string;
     selected_rate_id: string; reason: string;

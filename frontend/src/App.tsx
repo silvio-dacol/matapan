@@ -173,6 +173,14 @@ function Workspace({
               "Not available"
             )}
           </div>
+          {currentReport?.reporting_amount !== null && currentReport?.reporting_currency && (
+            <p className="balance-date">
+              {money(currentReport.reporting_amount, currentReport.reporting_currency)} at observation date
+              {currentReport.fx_rate_as_of_date && currentReport.fx_status !== "same_currency"
+                ? ` · rate ${calendarDate(currentReport.fx_rate_as_of_date)}`
+                : ""}
+            </p>
+          )}
           <p className="balance-date">
             {currentReport?.balance_as_of_date
               ? `Observed ${calendarDate(currentReport.balance_as_of_date)}`

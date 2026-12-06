@@ -56,6 +56,7 @@ export default function BrokeragePortfolio({
               {report.cash_balances.map((item) => <li key={`${item.currency_code}-${item.as_of_date}`}>
                 <div><strong className="amount">{item.conflict ? "Needs review" : money(item.amount, item.currency_code)}</strong>
                   <span className="cell-subtitle">{item.currency_code} · {calendarDate(item.as_of_date)}{item.carried_forward ? " · carried forward" : ""}</span>
+                  {item.reporting_amount !== null && item.reporting_currency && <span className="cell-subtitle" title={item.fx_source || ""}>{money(item.reporting_amount, item.reporting_currency)} at observation date{item.fx_rate_as_of_date && item.fx_status !== "same_currency" ? ` · rate ${calendarDate(item.fx_rate_as_of_date)}` : ""}</span>}
                   {item.conflict && <span className="cell-subtitle">Conflicting values were preserved; none was selected.</span>}
                   <details><summary>Source rows ({item.source_row_ids.length})</summary>{item.source_row_ids.map((id) => <code key={id}>{id}</code>)}</details>
                 </div><span className={`evidence-dot ${item.conflict ? "" : "confirmed"}`} aria-hidden="true" />
@@ -67,6 +68,7 @@ export default function BrokeragePortfolio({
             {!report.aggregate ? <p className="muted">No current NAV reference was imported.</p> : <div className="brokerage-nav-reference">
               <span className="amount">{report.aggregate.conflict ? "Needs review" : money(report.aggregate.amount, report.aggregate.currency_code)}</span>
               <span className="cell-subtitle">{calendarDate(report.aggregate.as_of_date)} · {report.aggregate.currency_code}{report.aggregate.carried_forward ? " · carried forward" : ""}</span>
+              {report.aggregate.reporting_amount !== null && report.aggregate.reporting_currency && <span className="cell-subtitle" title={report.aggregate.fx_source || ""}>{money(report.aggregate.reporting_amount, report.aggregate.reporting_currency)} at observation date</span>}
               <p className="form-note">Reconciliation evidence only. This total is not included in holdings or cash.</p>
               <details><summary>Source rows ({report.aggregate.source_row_ids.length})</summary>{report.aggregate.source_row_ids.map((id) => <code key={id}>{id}</code>)}</details>
             </div>}
@@ -79,7 +81,7 @@ export default function BrokeragePortfolio({
             <tbody>{report.positions.map((item) => <tr key={item.security_id}>
               <td><strong>{item.symbol}</strong><span className="cell-subtitle">{item.description} · {item.asset_category}</span></td>
               <td>{quantity(item.quantity)}</td><td>{calendarDate(item.as_of_date)}{item.carried_forward ? <span className="cell-subtitle">Carried forward</span> : null}</td>
-              <td className="numeric amount">{item.conflict ? "Needs review" : money(item.market_value, item.currency_code)}</td>
+              <td className="numeric amount">{item.conflict ? "Needs review" : <>{money(item.market_value, item.currency_code)}{item.reporting_amount !== null && item.reporting_currency && <span className="cell-subtitle" title={item.fx_source || ""}>{money(item.reporting_amount, item.reporting_currency)} at observation date{item.fx_rate_as_of_date && item.fx_status !== "same_currency" ? ` · rate ${calendarDate(item.fx_rate_as_of_date)}` : ""}</span>}</>}</td>
             </tr>)}</tbody>
           </table>
         </div>}
