@@ -53,6 +53,9 @@ from matapan.models import (
     ImportRow,
     ManualTransactionSource,
     TrackedItem,
+    TrackedItemAccountLink,
+    TrackedItemDocument,
+    TrackedItemTransaction,
     TrackedItemValue,
     Transaction,
 )
@@ -240,6 +243,7 @@ class ReportingCurrencyUpdate(RequestModel):
 
 class TrackedItemCreate(RequestModel):
     kind: Literal["asset", "liability"]
+    category: Literal["home", "vehicle", "jewellery", "personal_item", "other"] = "other"
     name: str = Field(min_length=1, max_length=120)
     currency_code: str = Field(pattern=r"^[A-Z]{3}$")
     as_of_date: CalendarDate
@@ -279,6 +283,14 @@ class TrackedValueCreate(RequestModel):
 class TrackedValueResolutionCreate(RequestModel):
     selected_value_id: UUID
     reason: str = Field(min_length=1, max_length=500)
+
+
+class TrackedItemAccountLink(RequestModel):
+    account_id: UUID | None
+
+
+class TrackedItemTransactionLink(RequestModel):
+    transaction_id: UUID
 
 
 class FxRateCreate(RequestModel):
@@ -766,6 +778,50 @@ def create_app(url: str | None = None) -> FastAPI:
     def list_tracked_items(session: DatabaseSession):
         return net_worth_service.tracked_items(session)
 
+    @application.get("/api/v1/tracked-items/{item_id}/documents", tags=["Assets and liabilities"])
+    def list_tracked_item_documents(item_id: UUID, session: DatabaseSession):
+        if session.get(TrackedItem, str(item_id)) is None:
+            raise HTTPException(status_code=404, detail="Tracked item not found")
+        documents = session.scalars(select(TrackedItemDocument).where(
+            TrackedItemDocument.item_id == str(item_id)
+        ).order_by(TrackedItemDocument.uploaded_at.desc())).all()
+        return [{"id": doc.id, "filename": doc.filename, "content_type": doc.content_type,
+                 "size": len(doc.content), "uploaded_at": doc.uploaded_at} for doc in documents]
+
+    @application.post("/api/v1/tracked-items/{item_id}/documents", status_code=201, tags=["Assets and liabilities"])
+    async def upload_tracked_item_document(item_id: UUID, file: UploadFile, session: DatabaseSession):
+        if session.get(TrackedItem, str(item_id)) is None:
+            raise HTTPException(status_code=404, detail="Tracked item not found")
+        filename = (file.filename or "document").replace("\\", "/").split("/")[-1].strip()
+        if not filename or len(filename) > 255:
+            raise HTTPException(status_code=400, detail="Document filename is invalid")
+        content = await file.read(15 * 1024 * 1024 + 1)
+        if not content or len(content) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Documents must be between 1 byte and 15 MiB")
+        document = TrackedItemDocument(item_id=str(item_id), filename=filename,
+            content_type=(file.content_type or "application/octet-stream")[:120], content=content)
+        session.add(document); session.commit()
+        return {"id": document.id, "filename": document.filename, "content_type": document.content_type,
+                "size": len(content), "uploaded_at": document.uploaded_at}
+
+    @application.get("/api/v1/tracked-items/{item_id}/documents/{document_id}", tags=["Assets and liabilities"])
+    def download_tracked_item_document(item_id: UUID, document_id: UUID, session: DatabaseSession):
+        document = session.get(TrackedItemDocument, str(document_id))
+        if document is None or document.item_id != str(item_id):
+            raise HTTPException(status_code=404, detail="Document not found")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", document.filename)
+        return Response(content=document.content, media_type=document.content_type,
+                        headers={"Content-Disposition": f'attachment; filename="{safe_name}"',
+                                 "X-Content-Type-Options": "nosniff"})
+
+    @application.delete("/api/v1/tracked-items/{item_id}/documents/{document_id}", status_code=204, tags=["Assets and liabilities"])
+    def delete_tracked_item_document(item_id: UUID, document_id: UUID, session: DatabaseSession):
+        document = session.get(TrackedItemDocument, str(document_id))
+        if document is None or document.item_id != str(item_id):
+            raise HTTPException(status_code=404, detail="Document not found")
+        session.delete(document); session.commit()
+        return Response(status_code=204)
+
     @application.post(
         "/api/v1/tracked-items",
         status_code=status.HTTP_201_CREATED,
@@ -774,6 +830,8 @@ def create_app(url: str | None = None) -> FastAPI:
     def create_tracked_item(payload: TrackedItemCreate, session: DatabaseSession):
         item = TrackedItem(
             kind=payload.kind,
+            category=payload.category,
+            active=True,
             name=payload.name,
             currency_code=payload.currency_code,
         )
@@ -840,6 +898,67 @@ def create_app(url: str | None = None) -> FastAPI:
             )
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.put("/api/v1/tracked-items/{item_id}/related-account", tags=["Physical items"])
+    def link_physical_item_account(item_id: UUID, payload: TrackedItemAccountLink, session: DatabaseSession):
+        item = session.get(TrackedItem, str(item_id))
+        if item is None or not item.active:
+            raise HTTPException(status_code=404, detail="Physical item not found")
+        account = session.get(Account, str(payload.account_id)) if payload.account_id else None
+        if payload.account_id and account is None:
+            raise HTTPException(status_code=404, detail="Account not found")
+        link = session.scalar(select(TrackedItemAccountLink).where(
+            TrackedItemAccountLink.item_id == item.id
+        ))
+        if account is None:
+            if link is not None:
+                session.delete(link)
+        elif link is None:
+            session.add(TrackedItemAccountLink(item_id=item.id, account_id=account.id))
+        else:
+            link.account_id = account.id
+        session.commit()
+        return {"item_id": item.id, "related_account_id": account.id if account else None}
+
+    @application.get("/api/v1/tracked-items/{item_id}/transactions", tags=["Physical items"])
+    def list_physical_item_transactions(item_id: UUID, session: DatabaseSession):
+        item = session.get(TrackedItem, str(item_id))
+        if item is None or not item.active:
+            raise HTTPException(status_code=404, detail="Physical item not found")
+        rows = session.execute(select(TrackedItemTransaction, Transaction, Account)
+            .join(Transaction, Transaction.id == TrackedItemTransaction.transaction_id)
+            .join(Account, Account.id == Transaction.account_id)
+            .where(TrackedItemTransaction.item_id == item.id)
+            .order_by(Transaction.posted_at.desc())).all()
+        return [{"id": link.id, "transaction_id": tx.id, "account_id": tx.account_id,
+                 "account_name": account.name, "description": tx.source_description,
+                 "posted_at": tx.posted_at, "amount": format(tx.amount, "f"),
+                 "currency_code": tx.currency_code} for link, tx, account in rows]
+
+    @application.post("/api/v1/tracked-items/{item_id}/transactions", status_code=201, tags=["Physical items"])
+    def link_physical_item_transaction(item_id: UUID, payload: TrackedItemTransactionLink, session: DatabaseSession):
+        item = session.get(TrackedItem, str(item_id))
+        tx = session.get(Transaction, str(payload.transaction_id))
+        if item is None or not item.active:
+            raise HTTPException(status_code=404, detail="Physical item not found")
+        if tx is None:
+            raise HTTPException(status_code=404, detail="Transaction not found")
+        existing = session.scalar(select(TrackedItemTransaction).where(
+            TrackedItemTransaction.item_id == item.id,
+            TrackedItemTransaction.transaction_id == tx.id))
+        if existing:
+            return {"id": existing.id, "item_id": item.id, "transaction_id": tx.id}
+        link = TrackedItemTransaction(item_id=item.id, transaction_id=tx.id)
+        session.add(link); session.commit()
+        return {"id": link.id, "item_id": item.id, "transaction_id": tx.id}
+
+    @application.delete("/api/v1/tracked-items/{item_id}/transactions/{link_id}", status_code=204, tags=["Physical items"])
+    def unlink_physical_item_transaction(item_id: UUID, link_id: UUID, session: DatabaseSession):
+        link = session.get(TrackedItemTransaction, str(link_id))
+        if link is None or link.item_id != str(item_id):
+            raise HTTPException(status_code=404, detail="Expense tag not found")
+        session.delete(link); session.commit()
+        return Response(status_code=204)
 
     @application.get("/api/v1/fx-rates", tags=["FX"])
     def list_fx_rates(

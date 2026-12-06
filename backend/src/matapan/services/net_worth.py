@@ -16,6 +16,7 @@ from matapan.models import (
     FxRate,
     FxRateResolution,
     TrackedItem,
+    TrackedItemAccountLink,
     TrackedItemValue,
     TrackedValueResolution,
 )
@@ -33,7 +34,7 @@ def _group_key(ids: list[str]) -> str:
 
 
 def tracked_items(session: Session) -> list[dict]:
-    items = session.scalars(select(TrackedItem).order_by(TrackedItem.kind, TrackedItem.name)).all()
+    items = session.scalars(select(TrackedItem).where(TrackedItem.active.is_(True)).order_by(TrackedItem.kind, TrackedItem.name)).all()
     if not items:
         return []
     values = session.scalars(
@@ -46,8 +47,14 @@ def tracked_items(session: Session) -> list[dict]:
         .where(TrackedValueResolution.item_id.in_([item.id for item in items]))
         .order_by(TrackedValueResolution.created_at)
     ).all()
+    account_links = session.scalars(
+        select(TrackedItemAccountLink).where(
+            TrackedItemAccountLink.item_id.in_([item.id for item in items])
+        )
+    ).all()
     by_item: dict[str, list[TrackedItemValue]] = defaultdict(list)
     resolution_by_value: dict[str, list[TrackedValueResolution]] = defaultdict(list)
+    account_by_item = {link.item_id: link.account_id for link in account_links}
     for value in values:
         by_item[value.item_id].append(value)
     for resolution in resolutions:
@@ -56,6 +63,8 @@ def tracked_items(session: Session) -> list[dict]:
         {
             "id": item.id,
             "kind": item.kind,
+            "category": item.category,
+            "related_account_id": account_by_item.get(item.id),
             "name": item.name,
             "currency_code": item.currency_code,
             "created_at": item.created_at,
@@ -722,7 +731,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                     }
                 )
 
-    items = session.scalars(select(TrackedItem).order_by(TrackedItem.kind, TrackedItem.name)).all()
+    items = session.scalars(select(TrackedItem).where(TrackedItem.active.is_(True)).order_by(TrackedItem.kind, TrackedItem.name)).all()
     for item in items:
         values = session.scalars(
             select(TrackedItemValue)

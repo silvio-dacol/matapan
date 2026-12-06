@@ -131,25 +131,11 @@ they do not imply that all architecture milestones are complete.
 
 ### What still needs to be done
 
-The core of **Slice 2: reconciliation** is implemented. Remaining work, in the
-guide's suggested order:
-
-1. **Brokerage (Slice 3):** validate the import and component comparison against a
-   real Interactive Brokers Activity Statement with per-currency ending cash.
-   Synthetic fixtures cover the cash-inclusive path; the available real export
-   lacks cash rows, so this last validation remains open. Keep private exports
-   outside Git.
-2. **Multi-currency net worth (Slice 4):** reporting, manual valuation, direct FX
-   entry, ECB reference-rate import, EUR cross-rate conversion, provenance,
-   freshness, and complete-evidence comparison are implemented. Validate coverage
-   for the currencies actually used. The ECB publishes reference rates for a
-   defined set of currencies on working days; these are informational rather than
-   transaction prices. Unsupported currencies can still use dated manual rates.
-3. **Safe self-hosted release:** private access/authentication appropriate to the
+1. **Safe self-hosted release:** private access/authentication appropriate to the
    deployment, Docker/Compose packaging, persistent storage configuration, and
    documented, tested consistent backup/restore. Current development servers bind
    to loopback; production deployment is not complete.
-4. **Complete MVP acceptance coverage:** run the scenarios in architecture
+2. **Complete MVP acceptance coverage:** run the scenarios in architecture
    sections 8, 13.9, and 14.9 against the finished workflows. Existing tests now
    cover late-import adjustment revision, non-additive NAV, dated multi-currency
    conversion, conflicts, and historical comparison. Add explicit checks that

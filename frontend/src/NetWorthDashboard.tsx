@@ -8,7 +8,7 @@ import {
   money,
   today,
 } from "./api";
-import type { FxRate, NetWorthComponent, NetWorthReport, TrackedItem } from "./api";
+import type { FxRate, NetWorthComponent, NetWorthReport } from "./api";
 import { Notice } from "./Notice";
 
 export default function NetWorthDashboard() {
@@ -18,7 +18,6 @@ export default function NetWorthDashboard() {
   const [asOf, setAsOf] = useState(today);
   const [compareTo, setCompareTo] = useState("");
   const [report, setReport] = useState<NetWorthReport | null>(null);
-  const [items, setItems] = useState<TrackedItem[]>([]);
   const [rates, setRates] = useState<FxRate[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -35,14 +34,13 @@ export default function NetWorthDashboard() {
     let active = true;
     setLoading(true);
     setError("");
-    Promise.all([api.reportingCurrency(), api.trackedItems(), api.fxRates()])
-      .then(([settings, savedItems, savedRates]) => {
+    Promise.all([api.reportingCurrency(), api.fxRates()])
+      .then(([settings, savedRates]) => {
         if (!active) return;
         const selectedCurrency = settings.reporting_currency || "";
         setReportingCurrency(selectedCurrency);
         setCachedFxCurrency(settings.fx_rates_cached_for_reporting_currency);
         setQuoteCurrency(settings.reporting_currency || "");
-        setItems(savedItems);
         setRates(savedRates);
         if (selectedCurrency && settings.fx_rates_cached_for_reporting_currency !== selectedCurrency) {
           let task = backfillInFlight.current;
@@ -117,46 +115,6 @@ export default function NetWorthDashboard() {
     setRevision((value) => value + 1);
   }
 
-  async function createItem(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const data = new FormData(event.currentTarget);
-      const kind = String(data.get("kind")) as "asset" | "liability";
-      await api.createTrackedItem({
-        kind,
-        name: String(data.get("name")).trim(),
-        currency_code: String(data.get("currency-code")).trim().toUpperCase(),
-        as_of_date: String(data.get("as-of-date")),
-        amount: String(data.get("amount")).trim(),
-        note: String(data.get("note")).trim() || null,
-      });
-      form.reset();
-      setMessage((kind === "asset" ? "Asset" : "Liability") + " saved with a dated value.");
-      changed();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
-  }
-
-  async function addValue(event: FormEvent<HTMLFormElement>, item: TrackedItem) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const data = new FormData(event.currentTarget);
-      await api.addTrackedValue(item.id, {
-        as_of_date: String(data.get("as-of-date")),
-        amount: String(data.get("amount")).trim(),
-        note: String(data.get("note")).trim() || null,
-      });
-      form.reset();
-      setMessage("A new dated value was saved for " + item.name + ".");
-      changed();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
-  }
-
   async function saveFxRate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -191,22 +149,6 @@ export default function NetWorthDashboard() {
             ? `ECB rates for ${calendarDate(result.start_date)} through ${calendarDate(result.end_date)} were already up to date.`
             : `The ECB published no observations from ${calendarDate(result.start_date)} through ${calendarDate(result.end_date)}. Existing saved rates remain available.`,
       );
-      changed();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
-  }
-
-  async function resolveValue(event: FormEvent<HTMLFormElement>, item: TrackedItem) {
-    event.preventDefault();
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const data = new FormData(event.currentTarget);
-      await api.resolveTrackedValue(
-        item.id,
-        String(data.get("selected-value")),
-        String(data.get("reason")).trim(),
-      );
-      setMessage("Selected the value for " + item.name + "; the other observation remains in history.");
       changed();
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
@@ -372,49 +314,6 @@ export default function NetWorthDashboard() {
         </details>}
       </section>
 
-      <section className="panel" aria-labelledby="tracked-items-title">
-        <div className="section-heading"><div><span className="eyebrow">MANUAL VALUATIONS</span><h2 id="tracked-items-title">Assets and liabilities</h2></div></div>
-        <p className="muted compact">Add dated values for items that account imports do not cover. A purchase price or original loan amount is not treated as a current valuation.</p>
-        <form onSubmit={createItem} className="form-grid">
-          <label>Type<select name="kind"><option value="asset">Asset</option><option value="liability">Liability</option></select></label>
-          <label>Name<input name="name" required maxLength={120} placeholder="Home, mortgage, or private loan" /></label>
-          <label>Currency<input name="currency-code" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" placeholder="CHF" /></label>
-          <label>Value date<input name="as-of-date" type="date" required defaultValue={asOf} /></label>
-          <label>Value<input name="amount" required inputMode="decimal" pattern="(0|[1-9][0-9]*)(\.[0-9]{1,8})?" /></label>
-          <label>Source or note<input name="note" maxLength={500} placeholder="Manual estimate, valuation source…" /></label>
-          <div className="button-row"><button className="primary" disabled={busy}>Add dated item</button></div>
-        </form>
-        {items.length > 0 && <div className="tracked-items-list">{items.map((item) => {
-          const conflict = report?.components.find(
-            (component) => component.item_id === item.id && component.valuation_candidates.length > 0,
-          );
-          return <details key={item.id} className="report-details">
-            <summary>{item.name} · {item.kind} · {item.currency_code}</summary>
-            <ul>{item.valuations.map((value) => <li key={value.id}>
-              {money(value.amount, item.currency_code)} · {calendarDate(value.as_of_date)} · {value.source}
-              {value.note ? " · " + value.note : ""}
-              {value.resolution_history.map((resolution) => " · Selection: " + resolution.reason)}
-            </li>)}</ul>
-            {conflict && <form className="fx-resolution" onSubmit={(event) => void resolveValue(event, item)}>
-              <strong>Resolve same-date value conflict</strong>
-              <label>Value to use<select name="selected-value">
-                {conflict.valuation_candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>
-                  {money(candidate.amount, item.currency_code)} {candidate.note ? "· " + candidate.note : ""}
-                </option>)}
-              </select></label>
-              <label>Reason<input name="reason" required maxLength={500} /></label>
-              <button className="primary" disabled={busy}>Use selected value</button>
-            </form>}
-            <form className="item-value-form" onSubmit={(event) => void addValue(event, item)}>
-              <strong>Add a later valuation</strong>
-              <label>Date<input name="as-of-date" type="date" required defaultValue={asOf} /></label>
-              <label>Amount<input name="amount" required inputMode="decimal" pattern="(0|[1-9][0-9]*)(\.[0-9]{1,8})?" /></label>
-              <label>Source or note<input name="note" maxLength={500} /></label>
-              <button disabled={busy}>Save valuation</button>
-            </form>
-          </details>;
-        })}</div>}
-      </section>
     </section>
   );
 }

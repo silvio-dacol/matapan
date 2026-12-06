@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
     text,
@@ -411,6 +412,8 @@ class TrackedItem(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     kind: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str] = mapped_column(String(40), default="other")
+    active: Mapped[bool] = mapped_column(default=True)
     name: Mapped[str] = mapped_column(String(120))
     currency_code: Mapped[str] = mapped_column(String(3))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
@@ -434,6 +437,44 @@ class TrackedItemValue(Base):
     source: Mapped[str] = mapped_column(String(120), default="manual")
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class TrackedItemDocument(Base):
+    """Private document stored with its asset or liability in SQLite."""
+
+    __tablename__ = "tracked_item_documents"
+    __table_args__ = (Index("ix_tracked_document_item", "item_id", "uploaded_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(ForeignKey("tracked_items.id", ondelete="RESTRICT"))
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(120))
+    content: Mapped[bytes] = mapped_column(LargeBinary())
+    uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class TrackedItemTransaction(Base):
+    """User tag connecting an account movement to a physical item."""
+
+    __tablename__ = "tracked_item_transactions"
+    __table_args__ = (UniqueConstraint("item_id", "transaction_id", name="uq_item_transaction"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(ForeignKey("tracked_items.id", ondelete="RESTRICT"))
+    transaction_id: Mapped[str] = mapped_column(ForeignKey("transactions.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class TrackedItemAccountLink(Base):
+    """Optional reference from a physical item to its financing account."""
+
+    __tablename__ = "tracked_item_account_links"
+    __table_args__ = (UniqueConstraint("item_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(ForeignKey("tracked_items.id", ondelete="RESTRICT"))
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="RESTRICT"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class TrackedValueResolution(Base):

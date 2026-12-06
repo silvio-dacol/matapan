@@ -1411,6 +1411,13 @@ th,
 .tracked-items-list { margin-top: 20px; }
 .tracked-items-list > details { border-top: 1px solid var(--line); padding: 12px 0; }
 .tracked-items-list summary { cursor: pointer; }
+.tracked-item summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tracked-item-content { padding: 20px 4px 4px; }
+.item-documents { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
+.item-documents ul { display: grid; gap: 8px; padding-left: 18px; }
+.item-documents li button { margin-left: 10px; padding: 4px 8px; }
+.item-documents .file-picker { margin: 8px 0 14px; }
+.assets-page > .panel { margin-bottom: 22px; }
 .net-worth-page table { min-width: 850px; }
 @media (max-width: 760px) {
   .settings-form { grid-template-columns: 1fr; }

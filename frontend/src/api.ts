@@ -302,6 +302,8 @@ export interface NetWorthReport {
 export interface TrackedItem {
   id: string;
   kind: "asset" | "liability";
+  category: "home" | "vehicle" | "jewellery" | "personal_item" | "other";
+  related_account_id: string | null;
   name: string;
   currency_code: string;
   created_at: string;
@@ -315,6 +317,9 @@ export interface TrackedItem {
     resolution_history: { reason: string; created_at: string }[];
   }[];
 }
+
+export interface TrackedDocument { id: string; filename: string; content_type: string; size: number; uploaded_at: string; }
+export interface ItemExpenseTag { id: string; transaction_id: string; account_id: string; account_name: string; description: string; posted_at: string; amount: string; currency_code: string; }
 
 export interface FxRate {
   id: string;
@@ -521,7 +526,7 @@ export const api = {
     ),
   trackedItems: () => request<TrackedItem[]>("/api/v1/tracked-items"),
   createTrackedItem: (body: {
-    kind: "asset" | "liability"; name: string; currency_code: string;
+    kind: "asset" | "liability"; category: TrackedItem["category"]; name: string; currency_code: string;
     as_of_date: string; amount: string; note: string | null;
   }) => request<TrackedItem>("/api/v1/tracked-items", json(body)),
   addTrackedValue: (id: string, body: { as_of_date: string; amount: string; note: string | null }) =>
@@ -530,6 +535,21 @@ export const api = {
     request<{ id: string; selected_value_id: string }>(
       "/api/v1/tracked-items/" + id + "/valuation-resolution", json({ selected_value_id, reason }),
     ),
+  trackedDocuments: (id: string) => request<TrackedDocument[]>(`/api/v1/tracked-items/${id}/documents`),
+  uploadTrackedDocument: async (id: string, file: File) => {
+    const data = new FormData(); data.append("file", file);
+    return request<TrackedDocument>(`/api/v1/tracked-items/${id}/documents`, { method: "POST", body: data });
+  },
+  deleteTrackedDocument: (id: string, documentId: string) =>
+    request<void>(`/api/v1/tracked-items/${id}/documents/${documentId}`, { method: "DELETE" }),
+  trackedDocumentUrl: (id: string, documentId: string) => `/api/v1/tracked-items/${id}/documents/${documentId}`,
+  linkPhysicalItemAccount: (id: string, account_id: string | null) =>
+    request<{ item_id: string; related_account_id: string | null }>(`/api/v1/tracked-items/${id}/related-account`, { ...json({ account_id }), method: "PUT" }),
+  physicalItemExpenseTags: (id: string) => request<ItemExpenseTag[]>(`/api/v1/tracked-items/${id}/transactions`),
+  tagPhysicalItemExpense: (id: string, transaction_id: string) =>
+    request<{ id: string }>(`/api/v1/tracked-items/${id}/transactions`, json({ transaction_id })),
+  untagPhysicalItemExpense: (id: string, link_id: string) =>
+    request<void>(`/api/v1/tracked-items/${id}/transactions/${link_id}`, { method: "DELETE" }),
   fxRates: () => request<FxRate[]>("/api/v1/fx-rates"),
   createFxRate: (body: {
     base_currency: string; quote_currency: string; as_of_date: string; rate: string; source: string;

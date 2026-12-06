@@ -68,6 +68,26 @@ def add_item(client, kind, name, currency, as_of, amount, note=None):
     return response.json()
 
 
+def test_create_physical_vehicle_with_category(client):
+    response = client.post(
+        "/api/v1/tracked-items",
+        json={
+            "kind": "asset",
+            "category": "vehicle",
+            "name": "Synthetic car",
+            "currency_code": "CHF",
+            "as_of_date": "2026-12-06",
+            "amount": "12500.00",
+            "note": "Synthetic fixture",
+        },
+    )
+    assert response.status_code == 201, response.text
+    item = response.json()
+    assert item["category"] == "vehicle"
+    assert item["kind"] == "asset"
+    assert item["valuations"][0]["amount"] == "12500.00"
+
+
 def add_value(client, item_id, as_of, amount, note=None):
     response = client.post(
         "/api/v1/tracked-items/" + item_id + "/valuations",

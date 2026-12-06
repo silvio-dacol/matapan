@@ -10,6 +10,7 @@ import { Notice } from "./Notice";
 import ReconciliationPanel from "./ReconciliationPanel";
 import NetWorthDashboard from "./NetWorthDashboard";
 import SettingsPage from "./SettingsPage";
+import AssetsLiabilitiesPage from "./AssetsLiabilitiesPage";
 
 function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -311,6 +312,7 @@ export default function App() {
   const [locked, setLocked] = useState(false);
   const [showNetWorth, setShowNetWorth] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAssets, setShowAssets] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -354,13 +356,13 @@ export default function App() {
         <nav aria-label="Reports" className="report-nav">
           <button className={"account-button" + (showNetWorth ? " selected" : "")}
             disabled={locked || creating} aria-current={showNetWorth ? "page" : undefined}
-            onClick={() => { setShowNetWorth(true); setShowSettings(false); setCreating(false); }}>
+            onClick={() => { setShowNetWorth(true); setShowSettings(false); setShowAssets(false); setCreating(false); }}>
             <span className="account-avatar" aria-hidden="true">NW</span>
             <span className="account-label"><strong>Net worth</strong><span>Consolidated report</span></span>
           </button>
           <button className={"account-button" + (showSettings ? " selected" : "")}
             disabled={locked || creating} aria-current={showSettings ? "page" : undefined}
-            onClick={() => { setShowSettings(true); setShowNetWorth(false); setCreating(false); }}>
+            onClick={() => { setShowSettings(true); setShowNetWorth(false); setShowAssets(false); setCreating(false); }}>
             <span className="account-avatar" aria-hidden="true">⚙</span>
             <span className="account-label"><strong>Settings</strong><span>Website preferences</span></span>
           </button>
@@ -369,6 +371,13 @@ export default function App() {
           <span className="eyebrow">ACCOUNTS</span>
           <span className="account-count">{accounts.length}</span>
         </div>
+        <button className={`account-button ${showAssets ? "selected" : ""}`} disabled={locked || creating}
+          aria-current={showAssets ? "page" : undefined}
+          onClick={() => { setShowAssets(true); setShowNetWorth(false); setShowSettings(false); setCreating(false); }}>
+          <span className="account-avatar" aria-hidden="true">A&amp;L</span>
+          <span className="account-label"><strong>Physical Items</strong><span>Personal property</span></span>
+          <span className="nav-arrow" aria-hidden="true">›</span>
+        </button>
         <nav aria-label="Accounts" className="account-nav">
           {accounts.map((item) => (
             <button
@@ -376,7 +385,7 @@ export default function App() {
               className={`account-button ${selected === item.id ? "selected" : ""}`}
               disabled={locked || creating}
               aria-current={selected === item.id ? "page" : undefined}
-              onClick={() => { setSelected(item.id); setShowNetWorth(false); setShowSettings(false); }}
+              onClick={() => { setSelected(item.id); setShowNetWorth(false); setShowSettings(false); setShowAssets(false); }}
             >
               <span className="account-avatar" aria-hidden="true">
                 {(item.institution || item.name).slice(0, 1)}
@@ -400,7 +409,7 @@ export default function App() {
         <button
           className="add-account"
           disabled={locked || creating || loading || !connected}
-          onClick={() => { setCreating(true); setShowSettings(false); setShowNetWorth(false); }}
+          onClick={() => { setCreating(true); setShowSettings(false); setShowNetWorth(false); setShowAssets(false); }}
         >
           <span aria-hidden="true">+</span> Add account
         </button>
@@ -462,12 +471,15 @@ export default function App() {
                 setSelected(created.id);
                 setShowNetWorth(false);
                 setShowSettings(false);
+                setShowAssets(false);
                 setCreating(false);
               }}
             />
           </>
         ) : showSettings ? (
           <SettingsPage />
+        ) : showAssets ? (
+          <AssetsLiabilitiesPage />
         ) : showNetWorth ? (
           <NetWorthDashboard />
         ) : account ? (
