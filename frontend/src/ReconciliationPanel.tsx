@@ -84,8 +84,6 @@ export default function ReconciliationPanel({ account, revision, asOf, disabled,
   const [periods, setPeriods] = useState<Reconciliation[]>([]);
   const [zone, setZone] = useState(account.statement_timezone || "");
   const [savedZone, setSavedZone] = useState(account.statement_timezone);
-  const [defaultZone, setDefaultZone] = useState("");
-  const [savedDefaultZone, setSavedDefaultZone] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -96,14 +94,8 @@ export default function ReconciliationPanel({ account, revision, asOf, disabled,
   useEffect(() => {
     let active = true;
     setLoading(true); setError(""); setPeriods([]);
-    Promise.all([api.reconciliations(account.id), api.matapanTimezone()])
-      .then(([result, settings]) => {
-        if (active) {
-          setPeriods(result);
-          setDefaultZone(settings.default_statement_timezone || "");
-          setSavedDefaultZone(settings.default_statement_timezone);
-        }
-      })
+    api.reconciliations(account.id)
+      .then((result) => { if (active) setPeriods(result); })
       .catch((failure) => { if (active) setError(errorMessage(failure)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -124,14 +116,6 @@ export default function ReconciliationPanel({ account, revision, asOf, disabled,
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); onBusy(false); }
   }
-  async function saveDefaultZone(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); onBusy(true); setError("");
-    try {
-      const updated = await api.setMatapanTimezone(defaultZone.trim());
-      setSavedDefaultZone(updated.default_statement_timezone); onChanged();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); onBusy(false); }
-  }
   function calculate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -144,19 +128,10 @@ export default function ReconciliationPanel({ account, revision, asOf, disabled,
       <button disabled={disabled || busy} onClick={() => setRetry((value) => value + 1)}>Refresh reconciliation</button>
     </div>
     <p className="muted">Your first timed confirmation establishes the reference balance. Before then, a calculated balance is unavailable rather than zero. Date-only observations keep their original date-only meaning and remain in the evidence report; Matapan does not assign them invented times. Later checkpoints reveal unexplained differences. New imports automatically recalculate proposals; approval is always yours.</p>
-    <form onSubmit={saveDefaultZone}>
-      <fieldset disabled={disabled || busy} className="form-grid">
-        <label>Matapan default timezone
-          <input value={defaultZone} onChange={(event) => setDefaultZone(event.target.value)} required maxLength={100} placeholder="Europe/Zurich" />
-        </label>
-        <div className="button-row"><button type="submit">Save Matapan timezone</button></div>
-        <p className="form-note wide">Used for imported local timestamps when an account has no override. Choose an IANA timezone. Matapan does not infer it from file metadata. Changing it recalculates proposals and may require review. Saved: {savedDefaultZone || "Not set"}.</p>
-      </fieldset>
-    </form>
     <form onSubmit={saveZone}>
       <fieldset disabled={disabled || busy} className="form-grid">
         <label>Account-specific timezone override
-          <input value={zone} onChange={(event) => setZone(event.target.value)} maxLength={100} placeholder={savedDefaultZone || "Use Matapan default"} />
+          <input value={zone} onChange={(event) => setZone(event.target.value)} maxLength={100} placeholder="Use website default" />
         </label>
         <div className="button-row"><button type="submit">{zone.trim() ? "Save account override" : "Use Matapan default"}</button></div>
         <p className="form-note wide">An override takes precedence over Matapan's default for this account. Existing override: {savedZone || "None"}. Changing it recalculates proposals and may require review.</p>

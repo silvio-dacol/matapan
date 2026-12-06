@@ -9,6 +9,7 @@ import { Activity, BalanceHistory, ImportHistory } from "./AccountRecords";
 import { Notice } from "./Notice";
 import ReconciliationPanel from "./ReconciliationPanel";
 import NetWorthDashboard from "./NetWorthDashboard";
+import SettingsPage from "./SettingsPage";
 
 function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -309,6 +310,7 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [locked, setLocked] = useState(false);
   const [showNetWorth, setShowNetWorth] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -352,9 +354,15 @@ export default function App() {
         <nav aria-label="Reports" className="report-nav">
           <button className={"account-button" + (showNetWorth ? " selected" : "")}
             disabled={locked || creating} aria-current={showNetWorth ? "page" : undefined}
-            onClick={() => { setShowNetWorth(true); setCreating(false); }}>
+            onClick={() => { setShowNetWorth(true); setShowSettings(false); setCreating(false); }}>
             <span className="account-avatar" aria-hidden="true">NW</span>
             <span className="account-label"><strong>Net worth</strong><span>Consolidated report</span></span>
+          </button>
+          <button className={"account-button" + (showSettings ? " selected" : "")}
+            disabled={locked || creating} aria-current={showSettings ? "page" : undefined}
+            onClick={() => { setShowSettings(true); setShowNetWorth(false); setCreating(false); }}>
+            <span className="account-avatar" aria-hidden="true">⚙</span>
+            <span className="account-label"><strong>Settings</strong><span>Website preferences</span></span>
           </button>
         </nav>
         <div className="sidebar-section-heading">
@@ -368,7 +376,7 @@ export default function App() {
               className={`account-button ${selected === item.id ? "selected" : ""}`}
               disabled={locked || creating}
               aria-current={selected === item.id ? "page" : undefined}
-              onClick={() => { setSelected(item.id); setShowNetWorth(false); }}
+              onClick={() => { setSelected(item.id); setShowNetWorth(false); setShowSettings(false); }}
             >
               <span className="account-avatar" aria-hidden="true">
                 {(item.institution || item.name).slice(0, 1)}
@@ -392,7 +400,7 @@ export default function App() {
         <button
           className="add-account"
           disabled={locked || creating || loading || !connected}
-          onClick={() => setCreating(true)}
+          onClick={() => { setCreating(true); setShowSettings(false); setShowNetWorth(false); }}
         >
           <span aria-hidden="true">+</span> Add account
         </button>
@@ -453,10 +461,13 @@ export default function App() {
                 setAccounts((previous) => [...previous, created]);
                 setSelected(created.id);
                 setShowNetWorth(false);
+                setShowSettings(false);
                 setCreating(false);
               }}
             />
           </>
+        ) : showSettings ? (
+          <SettingsPage />
         ) : showNetWorth ? (
           <NetWorthDashboard />
         ) : account ? (

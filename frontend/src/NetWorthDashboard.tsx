@@ -14,7 +14,6 @@ import { Notice } from "./Notice";
 export default function NetWorthDashboard() {
   const [reportingCurrency, setReportingCurrency] = useState("");
   const [cachedFxCurrency, setCachedFxCurrency] = useState<string | null>(null);
-  const [reportingCurrencyDraft, setReportingCurrencyDraft] = useState("");
   const [quoteCurrency, setQuoteCurrency] = useState("");
   const [asOf, setAsOf] = useState(today);
   const [compareTo, setCompareTo] = useState("");
@@ -42,7 +41,6 @@ export default function NetWorthDashboard() {
         const selectedCurrency = settings.reporting_currency || "";
         setReportingCurrency(selectedCurrency);
         setCachedFxCurrency(settings.fx_rates_cached_for_reporting_currency);
-        setReportingCurrencyDraft(settings.reporting_currency || "");
         setQuoteCurrency(settings.reporting_currency || "");
         setItems(savedItems);
         setRates(savedRates);
@@ -117,24 +115,6 @@ export default function NetWorthDashboard() {
   function changed() {
     setError("");
     setRevision((value) => value + 1);
-  }
-
-  async function saveReportingCurrency(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true); setError(""); setMessage("");
-    try {
-      const data = new FormData(event.currentTarget);
-      const value = String(data.get("reporting-currency")).trim().toUpperCase();
-      await api.setReportingCurrency(value);
-      setReportingCurrency(value);
-      setReportingCurrencyDraft(value);
-      setQuoteCurrency(value);
-      setMessage(value !== reportingCurrency
-        ? `Reporting currency set to ${value}. Historical ECB rates will now download and may take a while.`
-        : "Reporting currency saved.");
-      changed();
-    } catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
   }
 
   async function createItem(event: FormEvent<HTMLFormElement>) {
@@ -283,22 +263,6 @@ export default function NetWorthDashboard() {
 
       {error && <Notice error>{error} <button onClick={changed}>Retry</button></Notice>}
       {message && <Notice>{message}</Notice>}
-
-      <section className="panel" aria-labelledby="reporting-currency-title">
-        <div className="section-heading">
-          <div><span className="eyebrow">REPORT SETTINGS</span><h2 id="reporting-currency-title">Reporting currency</h2></div>
-          {reportingCurrency && <span className="tag">Current: {reportingCurrency}</span>}
-        </div>
-        <p className="muted compact">This basic currency is saved in settings. Transactions use the rate on their posting date; balances and holdings use the rate on their observation date. The first time you select a currency, Matapan downloads the ECB daily history and caches it locally. Same-currency amounts use an exact rate of 1.</p>
-        <form onSubmit={saveReportingCurrency} className="form-grid">
-          <label>Currency code
-            <input name="reporting-currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}"
-              value={reportingCurrencyDraft} onChange={(event) => setReportingCurrencyDraft(event.target.value.toUpperCase())}
-              placeholder="CHF" />
-          </label>
-          <div className="button-row"><button className="primary" disabled={busy}>Save reporting currency</button></div>
-        </form>
-      </section>
 
       <section className="panel" aria-labelledby="net-worth-summary-title">
         <div className="section-heading">
