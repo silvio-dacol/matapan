@@ -238,27 +238,7 @@ export interface BrokerageReport {
     fx_source: string | null;
     fx_status: string;
   }[];
-  aggregate: {
-    amount: string | null;
-    currency_code: string;
-    as_of_date: string;
-    carried_forward: boolean;
-    conflict: boolean;
-    source_row_ids: string[];
-    reporting_currency: string | null;
-    reporting_amount: string | null;
-    fx_rate: string | null;
-    fx_rate_as_of_date: string | null;
-    fx_source: string | null;
-    fx_status: string;
-  } | null;
-  reconciliation: {
-    status: "unavailable" | "matched" | "difference";
-    component_total: string | null;
-    difference: string | null;
-    currency_code: string | null;
-    note: string;
-  };
+  calculated_equity: { amount: string; currency_code: string } | null;
   issues: string[];
 }
 

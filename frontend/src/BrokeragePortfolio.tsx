@@ -64,13 +64,10 @@ export default function BrokeragePortfolio({
             </ul>}
           </section>
           <section aria-labelledby="brokerage-nav-title">
-            <h3 id="brokerage-nav-title">Aggregate equity / NAV</h3>
-            {!report.aggregate ? <p className="muted">No current NAV reference was imported.</p> : <div className="brokerage-nav-reference">
-              <span className="amount">{report.aggregate.conflict ? "Needs review" : money(report.aggregate.amount, report.aggregate.currency_code)}</span>
-              <span className="cell-subtitle">{calendarDate(report.aggregate.as_of_date)} · {report.aggregate.currency_code}{report.aggregate.carried_forward ? " · carried forward" : ""}</span>
-              {report.aggregate.reporting_amount !== null && report.aggregate.reporting_currency && <span className="cell-subtitle" title={report.aggregate.fx_source || ""}>{money(report.aggregate.reporting_amount, report.aggregate.reporting_currency)} at observation date</span>}
-              <p className="form-note">Reconciliation evidence only. This total is not included in holdings or cash.</p>
-              <details><summary>Source rows ({report.aggregate.source_row_ids.length})</summary>{report.aggregate.source_row_ids.map((id) => <code key={id}>{id}</code>)}</details>
+            <h3 id="brokerage-nav-title">Calculated equity (positions + cash)</h3>
+            {!report.calculated_equity ? <p className="muted">Cannot calculate a complete total: a component is conflicted or lacks a reporting-currency conversion.</p> : <div className="brokerage-nav-reference">
+              <span className="amount">{money(report.calculated_equity.amount, report.calculated_equity.currency_code)}</span>
+              <p className="form-note">Calculated from the dated position and cash rows above, using the same component method as net worth.</p>
             </div>}
           </section>
         </div>
@@ -85,13 +82,6 @@ export default function BrokeragePortfolio({
             </tr>)}</tbody>
           </table>
         </div>}
-        <section className="brokerage-reconciliation" aria-labelledby="brokerage-reconciliation-title">
-          <h3 id="brokerage-reconciliation-title">Component comparison</h3>
-          {report.reconciliation.status === "unavailable" ? <p className="muted">{report.reconciliation.note}</p> : <p>
-            Holdings and cash total {money(report.reconciliation.component_total, report.reconciliation.currency_code || "")}; NAV reports {money(report.aggregate?.amount ?? null, report.reconciliation.currency_code || "")}; difference {money(report.reconciliation.difference, report.reconciliation.currency_code || "")}.
-          </p>}
-          <p className="form-note">The NAV remains a non-additive check. It is never counted as another asset.</p>
-        </section>
       </> : <div className="empty-state"><h3>No portfolio observations yet</h3><p>Import a detailed IBKR statement with holdings and per-currency ending cash.</p></div>}
     </section>
   );

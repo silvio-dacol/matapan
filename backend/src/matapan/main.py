@@ -1038,6 +1038,22 @@ def create_app(url: str | None = None) -> FastAPI:
                     report["aggregate"]["as_of_date"],
                 )
             )
+        # Match net worth: calculate brokerage equity from the selected dated
+        # cash and position components, converting each observation individually.
+        components = report["positions"] + report["cash_balances"]
+        calculated = None
+        if report["positions"] and report["cash_balances"] and all(
+            not item["conflict"] and item["reporting_amount"] is not None
+            for item in components
+        ):
+            calculated = {
+                "amount": format(
+                    sum((Decimal(item["reporting_amount"]) for item in components), Decimal(0)),
+                    "f",
+                ),
+                "currency_code": components[0]["reporting_currency"],
+            }
+        report["calculated_equity"] = calculated
         return report
 
     @application.post("/api/v1/imports/preview", tags=["Imports"])

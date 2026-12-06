@@ -671,20 +671,6 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                 )
                 components.append(component)
                 issues.extend(found)
-            if report["reconciliation"]["status"] == "difference":
-                issues.append(
-                    {
-                        "code": "brokerage_nav_difference",
-                        "severity": "warning",
-                        "target": account.name,
-                        "message": (
-                            "Brokerage cash and positions differ from the source NAV by "
-                            f"{report['reconciliation']['difference']} "
-                            f"{report['reconciliation']['currency_code']}."
-                        ),
-                        "action": "Review the component observations and the statement coverage.",
-                    }
-                )
             for message in report["issues"]:
                 if "No dated security position" in message or "No dated brokerage cash" in message:
                     issues.append(
