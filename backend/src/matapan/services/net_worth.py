@@ -435,6 +435,7 @@ def _component(
     component_status: str = "available",
     note: str | None = None,
     freshness_days: int = CASH_MAX_AGE_DAYS,
+    account_id: str | None = None,
     item_id: str | None = None,
     valuation_candidates: list[dict] | None = None,
 ) -> tuple[dict, list[dict]]:
@@ -443,6 +444,7 @@ def _component(
     component = {
         "kind": kind,
         "name": name,
+        "account_id": account_id,
         "item_id": item_id,
         "currency_code": currency,
         "amount": format(amount, "f") if amount is not None else None,
@@ -537,7 +539,7 @@ def _component(
                     )
             else:
                 rate = selected_rate.rate
-                rate_age = (valuation_date - selected_rate.as_of_date).days
+                rate_age = (as_of - selected_rate.as_of_date).days
                 component.update(
                     rate=format(rate, "f"),
                     rate_as_of_date=selected_rate.as_of_date,
@@ -640,6 +642,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                     source_ids=[],
                     component_status="missing",
                     freshness_days=POSITION_MAX_AGE_DAYS,
+                    account_id=account.id,
                 )
                 components.append(component)
                 issues.extend(found)
@@ -660,6 +663,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                     component_status="conflict" if position["conflict"] else "available",
                     note=position["description"],
                     freshness_days=POSITION_MAX_AGE_DAYS,
+                    account_id=account.id,
                 )
                 components.append(component)
                 issues.extend(found)
@@ -677,6 +681,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                     source_ids=cash["source_row_ids"],
                     component_status="conflict" if cash["conflict"] else "available",
                     freshness_days=CASH_MAX_AGE_DAYS,
+                    account_id=account.id,
                 )
                 components.append(component)
                 issues.extend(found)
@@ -714,6 +719,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                 source_ids=report["observation_ids"],
                 component_status=status,
                 freshness_days=CASH_MAX_AGE_DAYS,
+                account_id=account.id,
             )
             components.append(component)
             issues.extend(found)
@@ -732,6 +738,12 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
                 )
 
     items = session.scalars(select(TrackedItem).where(TrackedItem.active.is_(True)).order_by(TrackedItem.kind, TrackedItem.name)).all()
+    item_links = session.scalars(
+        select(TrackedItemAccountLink).where(
+            TrackedItemAccountLink.item_id.in_([item.id for item in items])
+        )
+    ).all() if items else []
+    related_account_by_item = {link.item_id: link.account_id for link in item_links}
     for item in items:
         values = session.scalars(
             select(TrackedItemValue)
@@ -760,6 +772,7 @@ def _build_report(session: Session, as_of: date, reporting_currency: str) -> dic
             component_status="conflict" if conflict else "available",
             note=selected.note if selected else None,
             freshness_days=MANUAL_VALUE_MAX_AGE_DAYS,
+            account_id=related_account_by_item.get(item.id),
             item_id=item.id,
             valuation_candidates=candidates if conflict else [],
         )

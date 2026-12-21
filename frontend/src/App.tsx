@@ -4,13 +4,14 @@ import type { Account, AccountReport } from "./api";
 import ImportPanel from "./ImportPanel";
 import BrokerageImportPanel from "./BrokerageImportPanel";
 import BrokeragePortfolio from "./BrokeragePortfolio";
-import { AccountForm, BalanceForm, ManualMovementForm } from "./AccountForms";
+import { AccountAllocationForm, AccountForm, BalanceForm, ManualMovementForm } from "./AccountForms";
 import { Activity, BalanceHistory, ImportHistory } from "./AccountRecords";
 import { Notice } from "./Notice";
 import ReconciliationPanel from "./ReconciliationPanel";
 import NetWorthDashboard from "./NetWorthDashboard";
 import SettingsPage from "./SettingsPage";
 import AssetsLiabilitiesPage from "./AssetsLiabilitiesPage";
+import DashboardCharts from "./DashboardCharts";
 
 function Mark({ small = false }: { small?: boolean }) {
   return (
@@ -23,9 +24,11 @@ function Mark({ small = false }: { small?: boolean }) {
 function Workspace({
   account,
   onLock,
+  onAccountUpdate,
 }: {
   account: Account;
   onLock: (value: boolean) => void;
+  onAccountUpdate: (account: Account) => void;
 }) {
   const [asOf, setAsOf] = useState(today);
   const [report, setReport] = useState<AccountReport | null>(null);
@@ -150,6 +153,8 @@ function Workspace({
           }} />
         )
       )}
+      <DashboardCharts accounts={[account]} asOf={asOf} accountId={account.id} revision={revision} />
+      <AccountAllocationForm account={account} onSaved={onAccountUpdate} />
       {isBrokerage ? <BrokeragePortfolio accountId={account.id} asOf={asOf} onAsOfChange={setAsOf} revision={revision} /> : <>
       <div className="overview-grid">
         <section className="balance-card" aria-labelledby="cash-title">
@@ -310,7 +315,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [creating, setCreating] = useState(false);
   const [locked, setLocked] = useState(false);
-  const [showNetWorth, setShowNetWorth] = useState(false);
+  const [showNetWorth, setShowNetWorth] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [showAssets, setShowAssets] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -322,6 +327,7 @@ export default function App() {
       .then(([result]) => {
         if (active) {
           setAccounts(result);
+          setShowNetWorth(result.length > 0);
           setSelected((previous) =>
             result.some((account) => account.id === previous)
               ? previous
@@ -344,6 +350,17 @@ export default function App() {
     };
   }, [retry]);
   const account = accounts.find((item) => item.id === selected);
+  const accountsByInstitution = accounts.reduce<Record<string, { label: string; accounts: Account[] }>>((groups, item) => {
+    const institution = item.institution?.trim() || "Other accounts";
+    const normalized = institution.toLocaleLowerCase();
+    const key = normalized.includes("interactive brokers") || normalized === "ibkr"
+      ? "interactive brokers"
+      : normalized.includes("revolut") ? "revolut" : normalized;
+    const label = key === "interactive brokers" ? "Interactive Brokers" : key === "revolut" ? "Revolut" : institution;
+    const group = groups[key] || (groups[key] = { label, accounts: [] });
+    group.accounts.push(item);
+    return groups;
+  }, {});
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -375,32 +392,26 @@ export default function App() {
           aria-current={showAssets ? "page" : undefined}
           onClick={() => { setShowAssets(true); setShowNetWorth(false); setShowSettings(false); setCreating(false); }}>
           <span className="account-avatar" aria-hidden="true">A&amp;L</span>
-          <span className="account-label"><strong>Physical Items</strong><span>Personal property</span></span>
+          <span className="account-label"><strong>Assets &amp; liabilities</strong><span>Dated values and records</span></span>
           <span className="nav-arrow" aria-hidden="true">›</span>
         </button>
         <nav aria-label="Accounts" className="account-nav">
-          {accounts.map((item) => (
-            <button
-              key={item.id}
-              className={`account-button ${selected === item.id ? "selected" : ""}`}
-              disabled={locked || creating}
-              aria-current={selected === item.id ? "page" : undefined}
-              onClick={() => { setSelected(item.id); setShowNetWorth(false); setShowSettings(false); setShowAssets(false); }}
-            >
-              <span className="account-avatar" aria-hidden="true">
-                {(item.institution || item.name).slice(0, 1)}
-              </span>
-              <span className="account-label">
-                <strong>{item.name}</strong>
-                <span>
-                  {item.revolut_product || item.institution || "Cash"} ·{" "}
-                  {item.currency_code}
-                </span>
-              </span>
-              <span className="nav-arrow" aria-hidden="true">
-                ›
-              </span>
-            </button>
+          {Object.entries(accountsByInstitution).map(([key, group]) => (
+            <section className="institution-group" key={key} aria-label={group.label}>
+              <h3>{group.label}</h3>
+              {group.accounts.map((item) => (
+                <button key={item.id}
+                  className={`account-button ${selected === item.id ? "selected" : ""}`}
+                  disabled={locked || creating}
+                  aria-current={selected === item.id ? "page" : undefined}
+                  onClick={() => { setSelected(item.id); setShowNetWorth(false); setShowSettings(false); setShowAssets(false); }}>
+                  <span className="account-avatar" aria-hidden="true">{item.name.slice(0, 1)}</span>
+                  <span className="account-label"><strong>{item.name}</strong>
+                    <span>{item.revolut_product || "Account"} · {item.currency_code}</span></span>
+                  <span className="nav-arrow" aria-hidden="true">›</span>
+                </button>
+              ))}
+            </section>
           ))}
         </nav>
         {!loading && !error && accounts.length === 0 && (
@@ -479,11 +490,12 @@ export default function App() {
         ) : showSettings ? (
           <SettingsPage />
         ) : showAssets ? (
-          <AssetsLiabilitiesPage />
+          <AssetsLiabilitiesPage accounts={accounts} />
         ) : showNetWorth ? (
-          <NetWorthDashboard />
+          <NetWorthDashboard accounts={accounts} />
         ) : account ? (
-          <Workspace key={account.id} account={account} onLock={setLocked} />
+          <Workspace key={account.id} account={account} onLock={setLocked}
+            onAccountUpdate={(updated) => setAccounts((previous) => previous.map((item) => item.id === updated.id ? updated : item))} />
         ) : (
           <section className="welcome">
             <Mark />

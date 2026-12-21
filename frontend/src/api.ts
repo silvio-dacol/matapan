@@ -7,6 +7,10 @@ export interface Account {
   revolut_product: "Current" | "Savings" | null;
   created_at: string;
   statement_timezone: string | null;
+  cash_allocation: string;
+  investment_allocation: string;
+  personal_allocation: string;
+  pension_allocation: string;
 }
 
 export type AccountCreate = Pick<
@@ -253,6 +257,7 @@ export interface NetWorthIssue {
 export interface NetWorthComponent {
   kind: "cash" | "investment" | "asset" | "liability";
   name: string;
+  account_id: string | null;
   item_id: string | null;
   currency_code: string;
   amount: string | null;
@@ -302,7 +307,7 @@ export interface NetWorthReport {
 export interface TrackedItem {
   id: string;
   kind: "asset" | "liability";
-  category: "home" | "vehicle" | "jewellery" | "personal_item" | "other";
+  category: "home" | "vehicle" | "jewellery" | "personal_item" | "mortgage" | "loan" | "credit" | "other";
   related_account_id: string | null;
   name: string;
   currency_code: string;
@@ -461,6 +466,8 @@ export const api = {
   },
   createAccount: (body: AccountCreate) =>
     request<Account>("/api/v1/accounts", json(body)),
+  updateAccountAllocation: (id: string, body: Pick<Account, "cash_allocation" | "investment_allocation" | "personal_allocation" | "pension_allocation">) =>
+    request<Account>(`/api/v1/accounts/${id}/allocation`, { ...json(body), method: "PUT" }),
   report: (id: string, date: string) =>
     request<AccountReport>(`/api/v1/accounts/${id}/report?as_of=${date}`),
   brokerageReport: (id: string, date: string) =>

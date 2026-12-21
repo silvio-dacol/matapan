@@ -39,6 +39,10 @@ class Account(Base):
     currency_code: Mapped[str] = mapped_column(String(3))
     revolut_product: Mapped[str | None] = mapped_column(String(20), nullable=True)
     statement_timezone: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    cash_allocation: Mapped[str] = mapped_column(String(8), default="100")
+    investment_allocation: Mapped[str] = mapped_column(String(8), default="0")
+    personal_allocation: Mapped[str] = mapped_column(String(8), default="0")
+    pension_allocation: Mapped[str] = mapped_column(String(8), default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 

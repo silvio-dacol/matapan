@@ -8,10 +8,11 @@ import {
   money,
   today,
 } from "./api";
-import type { FxRate, NetWorthComponent, NetWorthReport } from "./api";
+import type { Account, FxRate, NetWorthComponent, NetWorthReport } from "./api";
 import { Notice } from "./Notice";
+import DashboardCharts from "./DashboardCharts";
 
-export default function NetWorthDashboard() {
+export default function NetWorthDashboard({ accounts }: { accounts: Account[] }) {
   const [reportingCurrency, setReportingCurrency] = useState("");
   const [cachedFxCurrency, setCachedFxCurrency] = useState<string | null>(null);
   const [quoteCurrency, setQuoteCurrency] = useState("");
@@ -233,6 +234,8 @@ export default function NetWorthDashboard() {
           </div>
         </>}
       </section>
+
+      <DashboardCharts accounts={accounts} asOf={asOf} revision={revision} />
 
       {report && report.issues.length > 0 && <section className="panel" aria-labelledby="net-worth-issues-title">
         <div className="section-heading"><div><span className="eyebrow">DATA QUALITY</span><h2 id="net-worth-issues-title">Items to review</h2></div>

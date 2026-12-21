@@ -117,6 +117,38 @@ class AccountRead(BaseModel):
     revolut_product: Literal["Current", "Savings"] | None
     created_at: datetime
     statement_timezone: str | None
+    cash_allocation: str
+    investment_allocation: str
+    personal_allocation: str
+    pension_allocation: str
+
+
+class AccountAllocationUpdate(RequestModel):
+    cash_allocation: Decimal = Field(max_digits=5, decimal_places=2, allow_inf_nan=False)
+    investment_allocation: Decimal = Field(max_digits=5, decimal_places=2, allow_inf_nan=False)
+    personal_allocation: Decimal = Field(max_digits=5, decimal_places=2, allow_inf_nan=False)
+    pension_allocation: Decimal = Field(max_digits=5, decimal_places=2, allow_inf_nan=False)
+
+    @field_validator(
+        "cash_allocation", "investment_allocation", "personal_allocation", "pension_allocation",
+        mode="before", json_schema_input_type=str,
+    )
+    @classmethod
+    def exact_percentage(cls, value):
+        if not isinstance(value, str) or not re.fullmatch(
+            r"(?:100(?:\.0{1,2})?|[0-9]{1,2}(?:\.[0-9]{1,2})?)", value
+        ):
+            raise ValueError("Send an allocation percentage from 0 to 100 with up to two decimals")
+        return Decimal(value)
+
+    @model_validator(mode="after")
+    def allocations_total_100(self):
+        total = sum((getattr(self, field) for field in (
+            "cash_allocation", "investment_allocation", "personal_allocation", "pension_allocation"
+        )), Decimal(0))
+        if total != Decimal(100):
+            raise ValueError("Account allocation percentages must add up to 100")
+        return self
 
 
 class BalanceCreate(RequestModel):
@@ -243,7 +275,9 @@ class ReportingCurrencyUpdate(RequestModel):
 
 class TrackedItemCreate(RequestModel):
     kind: Literal["asset", "liability"]
-    category: Literal["home", "vehicle", "jewellery", "personal_item", "other"] = "other"
+    category: Literal[
+        "home", "vehicle", "jewellery", "personal_item", "mortgage", "loan", "credit", "other"
+    ] = "other"
     name: str = Field(min_length=1, max_length=120)
     currency_code: str = Field(pattern=r"^[A-Z]{3}$")
     as_of_date: CalendarDate
@@ -573,7 +607,24 @@ def create_app(url: str | None = None) -> FastAPI:
         tags=["Accounts"],
     )
     def create_account(payload: AccountCreate, session: DatabaseSession):
-        account = Account(**payload.model_dump())
+        values = payload.model_dump()
+        allocations = {
+            "cash_allocation": "100",
+            "investment_allocation": "0",
+            "personal_allocation": "0",
+            "pension_allocation": "0",
+        }
+        if values["institution"] and any(
+            token in values["institution"].casefold()
+            for token in ("interactive brokers", "ibkr")
+        ):
+            allocations = {
+                "cash_allocation": "0",
+                "investment_allocation": "100",
+                "personal_allocation": "0",
+                "pension_allocation": "0",
+            }
+        account = Account(**values, **allocations)
         session.add(account)
         session.commit()
         return account
@@ -587,6 +638,21 @@ def create_app(url: str | None = None) -> FastAPI:
     @application.get("/api/v1/accounts/{account_id}", response_model=AccountRead, tags=["Accounts"])
     def read_account(account_id: UUID, session: DatabaseSession):
         return get_account(session, account_id)
+
+    @application.put(
+        "/api/v1/accounts/{account_id}/allocation",
+        response_model=AccountRead,
+        tags=["Accounts"],
+    )
+    def update_account_allocation(
+        account_id: UUID, payload: AccountAllocationUpdate, session: DatabaseSession
+    ):
+        account = get_account(session, account_id)
+        for field, value in payload.model_dump().items():
+            normalized = format(value.normalize(), "f")
+            setattr(account, field, normalized)
+        session.commit()
+        return account
 
     @application.delete(
         "/api/v1/accounts/{account_id}",

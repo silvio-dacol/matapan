@@ -132,6 +132,50 @@ export function AccountForm({
   );
 }
 
+export function AccountAllocationForm({ account, onSaved }: {
+  account: Account; onSaved: (account: Account) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const updated = await api.updateAccountAllocation(account.id, {
+        cash_allocation: String(values.get("cash")),
+        investment_allocation: String(values.get("investments")),
+        personal_allocation: String(values.get("personal")),
+        pension_allocation: String(values.get("pension")),
+      });
+      onSaved(updated);
+      setMessage("Account allocation saved.");
+    } catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+  const fields = [
+    ["cash", "CASH", account.cash_allocation],
+    ["investments", "INVESTMENTS", account.investment_allocation],
+    ["personal", "PERSONAL", account.personal_allocation],
+    ["pension", "PENSION", account.pension_allocation],
+  ] as const;
+  return <section className="panel allocation-settings" aria-labelledby="allocation-settings-title">
+    <div className="section-heading"><div><span className="eyebrow">FLEXIBLE CLASSIFICATION</span>
+      <h2 id="allocation-settings-title">Classify this account</h2></div></div>
+    <p className="muted">Split the account across wealth types. The current percentages are applied across its dated history and must add up to 100%.</p>
+    <form className="allocation-form" onSubmit={(event) => void submit(event)}>
+      {fields.map(([name, label, value]) => <label key={name}>{label}
+        <span className="percentage-input"><input name={name} type="number" min="0" max="100" step="0.01"
+          required defaultValue={value} aria-label={`${label} allocation`} /><span>%</span></span>
+      </label>)}
+      <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save allocation"}</button>
+    </form>
+    {message && <p className="form-note" role="status">{message}</p>}
+    {error && <Notice error>{error}</Notice>}
+  </section>;
+}
+
 export function BalanceForm({
   account,
   asOf,

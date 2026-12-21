@@ -3,12 +3,13 @@ import type { FormEvent } from "react";
 import { api, calendarDate, errorMessage, money, today } from "./api";
 import type { Account, ItemExpenseTag, NetWorthReport, TrackedDocument, TrackedItem, Transaction } from "./api";
 import { Notice } from "./Notice";
+import DashboardCharts from "./DashboardCharts";
 
-export default function AssetsLiabilitiesPage() {
+export default function AssetsLiabilitiesPage({ accounts }: { accounts: Account[] }) {
+  const [kind, setKind] = useState<"asset" | "liability">("asset");
   const [items, setItems] = useState<TrackedItem[]>([]);
   const [report, setReport] = useState<NetWorthReport | null>(null);
   const [documents, setDocuments] = useState<Record<string, TrackedDocument[]>>({});
-  const [accounts, setAccounts] = useState<Account[]>([]);
   const [expenseTags, setExpenseTags] = useState<Record<string, ItemExpenseTag[]>>({});
   const [transactionRows, setTransactionRows] = useState<Record<string, Transaction[]>>({});
   const [selectedAccounts, setSelectedAccounts] = useState<Record<string, string>>({});
@@ -21,8 +22,8 @@ export default function AssetsLiabilitiesPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.trackedItems(), api.netWorth(today()), api.accounts()])
-      .then(([saved, currentReport, savedAccounts]) => { if (active) { setItems(saved.filter((item) => item.kind === "asset")); setReport(currentReport); setAccounts(savedAccounts); } })
+    Promise.all([api.trackedItems(), api.netWorth(today())])
+      .then(([saved, currentReport]) => { if (active) { setItems(saved); setReport(currentReport); } })
       .catch((failure) => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
   }, [revision]);
@@ -31,7 +32,6 @@ export default function AssetsLiabilitiesPage() {
     event.preventDefault(); const form = event.currentTarget; const data = new FormData(form);
     setBusy(true); setError(""); setMessage("");
     try {
-      const kind = "asset" as const;
       await api.createTrackedItem({ kind, category: String(data.get("category")) as TrackedItem["category"], name: String(data.get("name")).trim(),
         currency_code: String(data.get("currency")).trim().toUpperCase(),
         as_of_date: String(data.get("date")), amount: String(data.get("amount")).trim(),
@@ -93,24 +93,32 @@ export default function AssetsLiabilitiesPage() {
     catch (failure) { setError(errorMessage(failure)); } finally { setBusy(false); }
   }
 
+  const currentItems = items.filter((item) => item.kind === kind);
   return <section className="assets-page" aria-labelledby="assets-title">
-    <header className="workspace-header"><div><span className="eyebrow">PERSONAL PROPERTY</span><h1 id="assets-title">Physical Items</h1>
-      <p>Keep a record for your home, car, jewellery, personal items, and related documents.</p></div></header>
+    <header className="workspace-header"><div><span className="eyebrow">YOUR FINANCIAL PICTURE</span><h1 id="assets-title">Assets &amp; liabilities</h1>
+      <p>Track your accounts, personal assets, and outstanding debts together with dated values.</p></div></header>
     {error && <Notice error>{error} <button onClick={refresh}>Retry</button></Notice>}{message && <Notice>{message}</Notice>}
-    <section className="panel"><div className="section-heading"><div><span className="eyebrow">ADD TO YOUR RECORD</span><h2>New physical item</h2></div></div>
-      <p className="muted">Each item has its own record for dated valuations, notes, and documents. A purchase price or original loan amount is not treated as a current valuation.</p>
+    <DashboardCharts accounts={accounts} asOf={today()} revision={revision} />
+    <div className="item-kind-switch" role="group" aria-label="Choose asset or liability records">
+      <button className={kind === "asset" ? "primary" : ""} onClick={() => setKind("asset")}>Assets ({items.filter((item) => item.kind === "asset").length})</button>
+      <button className={kind === "liability" ? "primary" : ""} onClick={() => setKind("liability")}>Liabilities ({items.filter((item) => item.kind === "liability").length})</button>
+    </div>
+    <section className="panel"><div className="section-heading"><div><span className="eyebrow">ADD TO YOUR RECORD</span><h2>New {kind}</h2></div></div>
+      <p className="muted">Record a current estimate with its date. Purchase prices and original loan amounts are not treated as current values.</p>
       <form className="form-grid" onSubmit={createItem}>
-        <label>Category<select name="category"><option value="home">House or property</option><option value="vehicle">Car or vehicle</option><option value="jewellery">Jewellery</option><option value="personal_item">Personal item</option><option value="other">Other</option></select></label>
-        <label>Name<input name="name" required maxLength={120} placeholder="House, car, jewellery" /></label>
+        <label>Category<select name="category">{kind === "asset" ? <>
+          <option value="home">House or property</option><option value="vehicle">Car or vehicle</option><option value="jewellery">Jewellery</option><option value="personal_item">Personal item</option><option value="other">Other</option>
+        </> : <><option value="mortgage">Mortgage</option><option value="loan">Loan</option><option value="credit">Credit</option><option value="other">Other liability</option></>}</select></label>
+        <label>Name<input name="name" required maxLength={120} placeholder={kind === "asset" ? "House, car, jewellery" : "Mortgage, personal loan"} /></label>
         <label>Currency<input name="currency" required minLength={3} maxLength={3} pattern="[A-Za-z]{3}" placeholder="CHF" /></label>
         <label>Value date<input name="date" type="date" required defaultValue={today()} /></label>
-        <label>Current estimated value<input name="amount" required inputMode="decimal" pattern="(0|[1-9][0-9]*)(\.[0-9]{1,8})?" /></label>
-        <label>Source or note<input name="note" maxLength={500} placeholder="Estimate, valuation, details" /></label>
-        <div className="button-row"><button className="primary" disabled={busy}>Add item</button></div>
+        <label>{kind === "asset" ? "Current estimated value" : "Outstanding amount"}<input name="amount" required inputMode="decimal" pattern="(0|[1-9][0-9]*)(\.[0-9]{1,8})?" /></label>
+        <label>Source or note<input name="note" maxLength={500} placeholder="Estimate, statement, details" /></label>
+        <div className="button-row"><button className="primary" disabled={busy}>Add {kind}</button></div>
       </form>
     </section>
-    <section className="panel"><div className="section-heading"><div><span className="eyebrow">YOUR RECORDS</span><h2>Items</h2></div><span className="tag">{items.length}</span></div>
-      {items.length === 0 ? <p className="muted">No physical items yet. Add a home, vehicle, jewellery, or personal item above.</p> : <div className="tracked-items-list">{items.map((item) => {
+    <section className="panel"><div className="section-heading"><div><span className="eyebrow">YOUR RECORDS</span><h2>{kind === "asset" ? "Assets" : "Liabilities"}</h2></div><span className="tag">{currentItems.length}</span></div>
+      {currentItems.length === 0 ? <p className="muted">No {kind} records yet. Add one above to include its dated value in Net Worth.</p> : <div className="tracked-items-list">{currentItems.map((item) => {
         const conflict = report?.components.find((component) => component.item_id === item.id && component.valuation_candidates.length > 0);
         return <details key={item.id} className="tracked-item" onToggle={(event) => { if ((event.currentTarget as HTMLDetailsElement).open) { if (!documents[item.id]) void loadDocuments(item.id); if (!expenseTags[item.id]) void loadItemTags(item.id); } }}>
           <summary><strong>{item.name}</strong><span className="tag">{item.category.replace("_", " ")} · {item.kind} · {item.currency_code}</span></summary>
