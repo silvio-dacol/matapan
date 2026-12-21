@@ -204,23 +204,19 @@ export default function NetWorthDashboard({ accounts }: { accounts: Account[] })
         </label>
       </header>
 
+      <DashboardCharts accounts={accounts} asOf={asOf} revision={revision} />
+
       {error && <Notice error>{error} <button onClick={changed}>Retry</button></Notice>}
       {message && <Notice>{message}</Notice>}
 
-      <section className="panel" aria-labelledby="net-worth-summary-title">
-        <div className="section-heading">
-          <div><span className="eyebrow">AS-OF REPORT</span><h2 id="net-worth-summary-title">Tracked position</h2></div>
-          {report && <span className={"tag status-" + report.status}>{report.status}</span>}
-        </div>
-        {loading || !report ? <p role="status">Loading net-worth evidence…</p> : <>
-          <div className="net-worth-totals">
-            <div><span>Known assets</span><strong>{money(report.known_assets_total, report.reporting_currency || "")}</strong></div>
-            <div><span>Known liabilities</span><strong>{money(report.known_liabilities_total, report.reporting_currency || "")}</strong></div>
-            <div className="net-worth-primary"><span>{report.status === "complete" ? "Tracked net worth" : "Known net-worth subtotal"}</span>
-              <strong>{money(report.net_worth, report.reporting_currency || "")}</strong></div>
+      <section className="net-worth-context" aria-label="Report context">
+        {loading || !report ? <p role="status">Loading report details…</p> : <>
+          <div className="net-worth-context-heading">
+            <div><span className="eyebrow">AS-OF REPORT</span><strong>{calendarDate(asOf)}</strong></div>
+            <span className={"tag status-" + report.status}>{report.status}</span>
           </div>
           {report.status !== "complete" && <p className="form-note">
-            This subtotal includes only values that could be converted. Missing, conflicted, or stale evidence is listed below.
+            Known totals include values with usable evidence. Missing, conflicted, or stale values appear in the review list below.
           </p>}
           <div className="comparison-form">
             <label>Compare with
@@ -234,8 +230,6 @@ export default function NetWorthDashboard({ accounts }: { accounts: Account[] })
           </div>
         </>}
       </section>
-
-      <DashboardCharts accounts={accounts} asOf={asOf} revision={revision} />
 
       {report && report.issues.length > 0 && <section className="panel" aria-labelledby="net-worth-issues-title">
         <div className="section-heading"><div><span className="eyebrow">DATA QUALITY</span><h2 id="net-worth-issues-title">Items to review</h2></div>
@@ -288,7 +282,9 @@ export default function NetWorthDashboard({ accounts }: { accounts: Account[] })
         </form>)}
       </section>}
 
-      <section className="panel" aria-labelledby="fx-rate-title">
+      <details className="fx-tools" open={neededCurrencies.length > 0 || fxConflicts.size > 0 ? true : undefined}>
+        <summary><span>Exchange-rate tools</span><small>Resolve source conflicts or add a dated rate</small></summary>
+      <section className="panel" aria-labelledby="fx-rate-title" id="exchange-rate-tools">
         <div className="section-heading"><div><span className="eyebrow">FX OBSERVATIONS</span><h2 id="fx-rate-title">Dated exchange rates</h2></div></div>
         <p className="muted compact">Fetch daily ECB reference rates for the report date. Matapan stores EUR-base observations and derives cross-rates through EUR. ECB rates are informational reference rates, not transaction prices. Rates are retained as dated evidence.</p>
         <button className="primary" disabled={busy || ecbSyncing} onClick={() => void syncEcbRates()}>
@@ -316,6 +312,7 @@ export default function NetWorthDashboard({ accounts }: { accounts: Account[] })
           </li>)}</ul>
         </details>}
       </section>
+      </details>
 
     </section>
   );

@@ -98,20 +98,6 @@ function Workspace({
           </p>
         </div>
         <div className="button-row">
-          {!isBrokerage && <>
-            <button
-              disabled={panel !== null || reconBusy}
-              onClick={() => {
-                setMessage("");
-                setPanel("balance");
-              }}
-            >
-              Confirm balance
-            </button>
-            <button disabled={panel !== null || reconBusy} onClick={() => setPanel("movement")}>
-              Add movement
-            </button>
-          </>}
           <button
             className="primary"
             disabled={panel !== null || reconBusy || !eligible}
@@ -125,6 +111,7 @@ function Workspace({
         </div>
       </header>
       {message && <Notice>{message}</Notice>}
+      <DashboardCharts accounts={[account]} asOf={asOf} accountId={account.id} revision={revision} />
       {panel === "balance" && (
         <BalanceForm
           account={account}
@@ -153,8 +140,6 @@ function Workspace({
           }} />
         )
       )}
-      <DashboardCharts accounts={[account]} asOf={asOf} accountId={account.id} revision={revision} />
-      <AccountAllocationForm account={account} onSaved={onAccountUpdate} />
       {isBrokerage ? <BrokeragePortfolio accountId={account.id} asOf={asOf} onAsOfChange={setAsOf} revision={revision} /> : <>
       <div className="overview-grid">
         <section className="balance-card" aria-labelledby="cash-title">
@@ -212,11 +197,20 @@ function Workspace({
                 }}
               />
             </label>
-            <span>
-              Account cash only
-              <br />
-              Partial financial picture
-            </span>
+            <div className="balance-actions">
+              <button
+                disabled={panel !== null || reconBusy}
+                onClick={() => {
+                  setMessage("");
+                  setPanel("balance");
+                }}
+              >
+                Confirm balance
+              </button>
+              <button disabled={panel !== null || reconBusy} onClick={() => setPanel("movement")}>
+                Add movement
+              </button>
+            </div>
           </div>
         </section>
         <section
@@ -290,6 +284,14 @@ function Workspace({
           {currentReport?.resolution && (
             <p className="form-note">Balance selection recorded: {currentReport.resolution.reason}</p>
           )}
+          {!isBrokerage && (
+            <a className="review-evidence-link" href="#balance-evidence" onClick={() => {
+              const history = document.querySelector<HTMLDetailsElement>(".account-history");
+              if (history) history.open = true;
+            }}>
+              Review all balance evidence
+            </a>
+          )}
         </section>
       </div>
       {!eligible && (
@@ -301,8 +303,15 @@ function Workspace({
       <Activity account={account} revision={revision} />
       <ReconciliationPanel account={account} revision={revision} asOf={asOf} disabled={panel !== null || reconBusy} onChanged={refresh} onBusy={setReconBusy} />
       </>}
-      <ImportHistory account={account} revision={revision} />
-      {!isBrokerage && <BalanceHistory account={account} revision={revision} report={currentReport} onResolved={refresh} />}
+      <details className="account-history" open={currentReport?.balance_status === "conflicted" ? true : undefined}>
+        <summary><span>Imports and balance evidence</span><small>Source records, saved observations, and review history</small></summary>
+        <ImportHistory account={account} revision={revision} />
+        {!isBrokerage && <BalanceHistory account={account} revision={revision} report={currentReport} onResolved={refresh} />}
+      </details>
+      <details className="account-preferences">
+        <summary><span>Account allocation</span><small>Classify this account for consolidated charts</small></summary>
+        <AccountAllocationForm account={account} onSaved={onAccountUpdate} />
+      </details>
     </>
   );
 }
@@ -377,12 +386,6 @@ export default function App() {
             <span className="account-avatar" aria-hidden="true">NW</span>
             <span className="account-label"><strong>Net worth</strong><span>Consolidated report</span></span>
           </button>
-          <button className={"account-button" + (showSettings ? " selected" : "")}
-            disabled={locked || creating} aria-current={showSettings ? "page" : undefined}
-            onClick={() => { setShowSettings(true); setShowNetWorth(false); setShowAssets(false); setCreating(false); }}>
-            <span className="account-avatar" aria-hidden="true">⚙</span>
-            <span className="account-label"><strong>Settings</strong><span>Website preferences</span></span>
-          </button>
         </nav>
         <div className="sidebar-section-heading">
           <span className="eyebrow">ACCOUNTS</span>
@@ -444,9 +447,29 @@ export default function App() {
       <main id="main" className="main-content">
         <div className="top-bar">
           <span>Your financial workspace</span>
-          <span className="local-tag">
-            <span aria-hidden="true">⌂</span> Local workspace
-          </span>
+          <div className="top-bar-actions">
+            <span className="local-tag">
+              <span aria-hidden="true">⌂</span> Local workspace
+            </span>
+            <button
+              className={`settings-access${showSettings ? " active" : ""}`}
+              aria-current={showSettings ? "page" : undefined}
+              aria-label="Settings"
+              disabled={locked || creating}
+              onClick={() => {
+                setShowSettings(true);
+                setShowNetWorth(false);
+                setShowAssets(false);
+                setCreating(false);
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <path d="M12 8.25a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z" />
+                <path d="m19.4 13.5 1.1.85-1.1 1.9-1.34-.43a7.8 7.8 0 0 1-1.47.85l-.25 1.38h-2.2l-.26-1.38a7.8 7.8 0 0 1-1.47-.85l-1.34.43-1.1-1.9 1.1-.85a7.5 7.5 0 0 1 0-1.7l-1.1-.85 1.1-1.9 1.34.43a7.8 7.8 0 0 1 1.47-.85l.26-1.38h2.2l.25 1.38a7.8 7.8 0 0 1 1.47.85l1.34-.43 1.1 1.9-1.1.85c.1.57.1 1.13 0 1.7Z" />
+              </svg>
+              Settings
+            </button>
+          </div>
         </div>
         {loading ? (
           <div className="welcome">

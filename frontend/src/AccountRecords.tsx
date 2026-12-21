@@ -220,7 +220,7 @@ export function BalanceHistory({
     };
   }, [account.id, revision, offset, retry]);
   return (
-    <section className="panel" aria-labelledby="evidence-title">
+    <section id="balance-evidence" className="panel" aria-labelledby="evidence-title">
       <div className="section-heading">
         <div>
           <span className="eyebrow">PRESERVED OBSERVATIONS</span>
